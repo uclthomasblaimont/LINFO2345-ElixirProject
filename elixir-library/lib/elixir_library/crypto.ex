@@ -13,4 +13,8 @@ defmodule ElixirLibrary.Crypto do
   def generate_keypair do
     :crypto.generate_key(:ecdh, :secp256k1)
   end
+
+  def sha256(content) do
+    :crypto.hash(:sha256, content)
+  end
 end
