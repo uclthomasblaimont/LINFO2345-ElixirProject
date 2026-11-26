@@ -32,23 +32,18 @@ defmodule Blockchain.Transaction do
 
 
   def check_format(tx) do
-    if tx.amount <= 0  or not is_number(tx.amount) do
-      #IO.puts("amount lower than 0 or the amount is not a Integer")
-      {:error, "amount lower than 0  or the amount is not a Integer"}
-    end
-    if not is_integer(tx.nonce) do
-      #IO.puts("Nonce is not Integer")
-      {:error , "Nonce is not a Integer"}
-    end
-    if not is_binary(tx.signature) do
-      #IO.puts("The signature is not binary")
-      {:error , " The signature is not binary"}
-    end
 
+    cond do
+      not is_binary(tx.from) -> {:error, :invalid_from}
+      not byte_size(tx.to) != 32 -> {:error , :invalid_to}
+      not is_integer(tx.amount) -> {:error,:invalid_amount}
+      tx.amount <= 0 -> {:error,:invalid_amount}
+      not is_binary(tx.signature) -> {:error , :invalid_signature}
+      true -> :ok
+
+    end
 
   end
-
-
 
 
 end
