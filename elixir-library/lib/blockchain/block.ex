@@ -1,53 +1,72 @@
 defmodule Blockchain.Block do
-  @moduledoc """
-  prev = hash of the previous block's header
-  height = number of block since B0
-  nonce = an integer value (used for consensus)
-  root = Merkle root of txs
-  sroot = root of the state replaying txs
-  txs = the block's transactions
 
-  """
-  import ElixirLibrary.Crypto
 
-  defstruct [:prev,:height,:nonce,:miner,:txs,:hash]
+  alias Blockchain.Transaction
 
-  def new(prev,height,nonce,txs,miner,hash) do
-    #il faut changer car on doit hasher la transaction et creer le merkle tree
+  defstruct [:parent,:height,:nonce,:miner,:txs]
 
+  def genesis do
     %__MODULE__{
-      prev: prev,
-      height: height,
-      nonce: nonce,
-      txs: txs,
-      miner: miner,
-      hash: hash
-    }
-  end
-
-  def genisis do
-    %__MODULE__{
-      prev: nil,
+      parent: <<0::256>>,
       height: 0,
       nonce: 0,
       txs: [],
-      miner: nil,
-      hash: nil
-      #il faut remplacer le nil du hash par un hash
+      miner: 0,
+    }
+  end
+
+  def candidate(parent_block,txs,miner) do
+
+
+    %__MODULE__{
+      parent:  block_hash(parent_block),
+      height:  parent_block.height + 1,
+      nonce: 0,
+      txs: txs,
+      miner: miner,
     }
   end
 
 
-  def tostring(block) do
-    Enum.join([
-      block.prev,
-      block.height |> Integer.to_string(),
-      block.nonce |> Integer.to_string(),
-      block.txs,
-      block.miner,
-      block.hash
 
-    ])
+
+  defp header(%__MODULE__{} = block)do
+    tx_hashed = Enum.map(block.txs,&Transaction.hash/1) #applies the hash function on all transactions
+    :erlang.term_to_binary({block.height, block.parent, block.miner, tx_hashed, block.nonce})
+  end
+
+  def block_hash(%__MODULE__{} = block) do
+    :crypto.hash(:sha256,header(block))
+  end
+
+  def target(d) when d >= 0 and d <= 256 do Integer.pow(2,256-d) end
+
+  #A  block is valid only if its hash interpreted as an intege
+  def hash_to_int(<<n::256>>) do n end
+
+
+  def pow_ok?(%__MODULE__{} = block,t) do
+    hash_to_int(block_hash(block)) < t
+  end
+
+  def with_nonce(%__MODULE__{} = block , nonce) do
+    %{block | nonce: nonce}
+
+  end
+
+
+  def check_format(%__MODULE__{} = block , size) do
+    cond do
+      not is_integer(block.height) or block.height  < 1   -> {:error , :invalid_height}
+      not is_binary(block.parent) or byte_size(block.parent) != 32  -> {:error , :invalid_parent}
+      not is_integer(block.nonce) -> {:error, :invalid_nonce}
+      not is_list(block.txs) or length(block.txs) > size -> {:error, :too_many_txs}
+      not Enum.all?(block.txs, &Transaction.valid_signature?/1) -> {:error, :invalid_tx}
+      length(Enum.uniq_by(block.txs , fn tx -> {tx.from , tx.nonce} end)) != length(block.txs) -> {:error, :duplicate_tx}
+      true -> :ok
+
+    end
+
   end
 
 
