@@ -1,11 +1,22 @@
 defmodule Blockchain.Block do
 
 
+  @moduledoc """
+
+  Block of the PoW blockchain
+  Builds , hashes and checks the block
+
+  """
+
+
   alias Blockchain.Transaction
 
   defstruct [:parent,:height,:nonce,:miner,:txs]
 
-  #first block
+  @doc """
+  Builds the first block : fixed and identical for every nodes . Doesn't have transaction, the hash is the same everywhere
+  It is inserted directly into the "block tree"
+  """
   def genesis do
     %__MODULE__{
       parent: <<0::256>>,
@@ -16,7 +27,11 @@ defmodule Blockchain.Block do
     }
   end
 
-  # new block
+  @doc """
+  Builds a new block to mine on top of `parent_block`.
+  Height and parent hash are derived from the parent; the nonce starts
+  at 0 and is then changed by the miner with `with_nonce/2`.
+  """
   def candidate(parent_block,txs,miner) do
 
 
@@ -31,31 +46,49 @@ defmodule Blockchain.Block do
 
 
 
-  # make the block's header SHA256(height ∥ parent ∥ miner ∥ txs ∥ nonce) < T
+  @doc """
+  make the block's header SHA256(height ∥ parent ∥ miner ∥ txs ∥ nonce) < T
+  """
   defp header(%__MODULE__{} = block)do
     tx_hashed = Enum.map(block.txs,&Transaction.hash/1) #applies the hash function on all transactions
     :erlang.term_to_binary({block.height, block.parent, block.miner, tx_hashed, block.nonce})
   end
 
+  @doc """
+  returns the SHA256 of the header
+  """
   def block_hash(%__MODULE__{} = block) do
     :crypto.hash(:sha256,header(block))
   end
 
   def target(d) when d >= 0 and d <= 256 do Integer.pow(2,256-d) end
 
-  #A  block is valid only if its hash interpreted as an integer
+  @doc "Reads a 32-byte hash as an unsigned big-endian 256-bit integer."
   def hash_to_int(<<n::256>>) do n end
 
-  # check the proof of work
+  @doc """
+  Proof of Work check: a block is valid only if its hash, read as an
+  integer, is strictly below the target `t`. The hash is always recomputed.
+  Used by the miner to find a nonce, and by the block tree to verify a
+  received block (one hash: cheap to check, expensive to find).
+  """
   def pow_ok?(%__MODULE__{} = block,t) do
     hash_to_int(block_hash(block)) < t
   end
 
-  # set a nonce into the block
+   @doc "Returns the same block with another nonce (one mining attempt)."
   def with_nonce(%__MODULE__{} = block , nonce) do
     %{block | nonce: nonce}
 
   end
+
+
+
+   @doc """
+  When a node receives a block, it checks the PoW, that the parent is known,
+  that the block height is the parent’s height plus one, and that all transactions are valid when
+  applied in order on the world state of the parent.
+  """
 
 
   def check_format(%__MODULE__{} = block , size) do
