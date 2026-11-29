@@ -5,6 +5,7 @@ defmodule Blockchain.Block do
 
   defstruct [:parent,:height,:nonce,:miner,:txs]
 
+  #first block
   def genesis do
     %__MODULE__{
       parent: <<0::256>>,
@@ -15,6 +16,7 @@ defmodule Blockchain.Block do
     }
   end
 
+  # new block
   def candidate(parent_block,txs,miner) do
 
 
@@ -29,7 +31,7 @@ defmodule Blockchain.Block do
 
 
 
-
+  # make the block's header SHA256(height ∥ parent ∥ miner ∥ txs ∥ nonce) < T
   defp header(%__MODULE__{} = block)do
     tx_hashed = Enum.map(block.txs,&Transaction.hash/1) #applies the hash function on all transactions
     :erlang.term_to_binary({block.height, block.parent, block.miner, tx_hashed, block.nonce})
@@ -41,14 +43,15 @@ defmodule Blockchain.Block do
 
   def target(d) when d >= 0 and d <= 256 do Integer.pow(2,256-d) end
 
-  #A  block is valid only if its hash interpreted as an intege
+  #A  block is valid only if its hash interpreted as an integer
   def hash_to_int(<<n::256>>) do n end
 
-
+  # check the proof of work
   def pow_ok?(%__MODULE__{} = block,t) do
     hash_to_int(block_hash(block)) < t
   end
 
+  # set a nonce into the block
   def with_nonce(%__MODULE__{} = block , nonce) do
     %{block | nonce: nonce}
 
@@ -68,8 +71,6 @@ defmodule Blockchain.Block do
     end
 
   end
-
-
 
 
 end
