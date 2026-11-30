@@ -41,10 +41,10 @@ defmodule Tests.BlockTest do
     h = Block.block_hash(b1)
     assert Block.block_hash(%{b1 | height: 5}) != h
     assert Block.block_hash(Block.with_nonce(b1, 42)) != h
-    assert %{b1 | miner: 2} != h
-    assert %{b1 | txs: [tx1] } != h
-    assert %{b1 | txs: [] } != h
-    assert %{b1 | txs: [tx2,tx1]} != h
+    assert Block.block_hash(%{b1 | miner: 2}) != h
+    assert Block.block_hash(%{b1 | txs: [tx1] }) != h
+    assert Block.block_hash(%{b1 | txs: [] }) != h
+    assert Block.block_hash(%{b1 | txs: [tx2,tx1]}) != h
   end
 
   test "changement de nounce" ,%{b1: b1} do
@@ -60,6 +60,7 @@ defmodule Tests.BlockTest do
     assert Block.check_format(%{b1 | height: 0}, 10) == {:error , :invalid_height}
     assert Block.check_format(%{b1 | height: "hello"},10) == {:error, :invalid_height}
     assert Block.check_format(%{b1 | nonce: "hello"},10) == {:error, :invalid_nonce}
+    assert Block.check_format(%{b1 | nonce: -1},10) == {:error , :invalid_nonce}
     assert Block.check_format(%{b1 | parent: "hello"},10) == {:error , :invalid_parent}
     assert Block.check_format(%{b1 | parent: nil},10) == {:error , :invalid_parent}
     assert Block.check_format(b1,1) == {:error, :too_many_txs}
