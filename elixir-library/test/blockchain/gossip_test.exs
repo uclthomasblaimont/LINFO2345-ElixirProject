@@ -107,4 +107,86 @@ defmodule Blockchain.GossipTest do
     assert Gossip.known?(gossip, ctx.hash)
     assert messages == []
   end
+
+  test "initiate an anti-entropy exchange", ctx do
+    gossip = Gossip.new([:a, :b], :a, 2, 3)
+
+    {gossip, _messages} = Gossip.broadcast(gossip, ctx.hash, ctx.item)
+
+    assert Gossip.anti_entropy(gossip) == [{:b, {:gossip_hashes, :a, [ctx.hash]}}]
+  end
+
+  test "anti-entropy with no available peers" do
+    gossip = Gossip.new([:a], :a)
+
+    assert Gossip.anti_entropy(gossip) == []
+  end
+
+  test "send an item missing on the remote peer", ctx do
+    {gossip, _messages} = Gossip.broadcast(ctx.gossip, ctx.hash, ctx.item)
+
+    assert Gossip.receive_hashes(gossip, :b, []) == [{:b, {:gossip_item, :a, ctx.item, 0}}]
+  end
+
+  test "request an item missing locally", ctx do
+    assert Gossip.receive_hashes(ctx.gossip, :b, [ctx.hash]) == [
+             {:b, {:gossip_request, :a, ctx.hash}}
+           ]
+  end
+
+  test "nothing to exchange when hashes are identical", ctx do
+    {gossip, _messages} = Gossip.broadcast(ctx.gossip, ctx.hash, ctx.item)
+
+    assert Gossip.receive_hashes(gossip, :b, [ctx.hash]) == []
+  end
+
+  test "respond to a request for a known item", ctx do
+    {gossip, _messages} = Gossip.broadcast(ctx.gossip, ctx.hash, ctx.item)
+
+    assert Gossip.receive_request(gossip, :b, ctx.hash) == [{:b, {:gossip_item, :a, ctx.item, 0}}]
+  end
+
+  test "ignore a request for an unknown item", ctx do
+    assert Gossip.receive_request(ctx.gossip, :b, ctx.hash) == []
+  end
+
+  test "push-pull exchanges missing items in both directions", ctx do
+    item2 = {:transaction, "another example"}
+    hash2 = :crypto.hash(:sha256, :erlang.term_to_binary(item2))
+
+    {gossip, _messages} = Gossip.broadcast(ctx.gossip, ctx.hash, ctx.item)
+
+    messages = Gossip.receive_hashes(gossip, :b, [hash2])
+
+    assert length(messages) == 2
+
+    assert {:b, {:gossip_item, :a, ctx.item, 0}} in messages
+
+    assert {:b, {:gossip_request, :a, hash2}} in messages
+  end
+
+  test "recover an item missed during rumor mongering", ctx do
+    node_a = Gossip.new([:a, :b], :a, 0, 3)
+    node_b = Gossip.new([:a, :b], :b, 0, 3)
+
+    # A learns an item, but rumor mongering sends nothing.
+    {node_a, messages} = Gossip.broadcast(node_a, ctx.hash, ctx.item)
+
+    assert messages == []
+    refute Gossip.known?(node_b, ctx.hash)
+
+    # B initiates anti-entropy
+    assert [{:a, {:gossip_hashes, :b, remote_hashes}}] = Gossip.anti_entropy(node_b)
+
+    # A sends the missing item to B
+    assert [{:b, {:gossip_item, :a, item, 0}}] = Gossip.receive_hashes(node_a, :b, remote_hashes)
+
+    # B accepts the item without starting another rumor
+    {node_b, messages} = Gossip.accept(node_b, ctx.hash, item, :a, 0)
+
+    assert messages == []
+    assert Gossip.known?(node_b, ctx.hash)
+
+    assert Gossip.get(node_b, ctx.hash) == ctx.item
+  end
 end

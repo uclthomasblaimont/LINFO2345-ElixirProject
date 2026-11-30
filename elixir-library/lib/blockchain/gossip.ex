@@ -92,4 +92,48 @@ defmodule Blockchain.Gossip do
       {peer, {:gossip_item, gossip.me, item, htl}}
     end)
   end
+
+  # ---------- #
+
+  # Periodically send known hashes to a random peer (slide 21 gossip)
+  def anti_entropy(gossip) do
+    peers = select_peers(gossip, 1, nil)
+
+    # envoyer à un voisin rdm un msg avec ts les hash connus
+    Enum.map(peers, fn peer ->
+      {peer, {:gossip_hashes, gossip.me, hashes(gossip)}}
+    end)
+  end
+
+  # Compare known hashes and exchange missing items (push-pull)
+  def receive_hashes(gossip, sender, remote_hashes) do
+    local = MapSet.new(hashes(gossip))
+    remote = MapSet.new(remote_hashes)
+
+    # Items known locally but missing on the remote peer (M \ L)
+    to_send = MapSet.difference(local, remote)
+    # Items known remotely but missing locally ( L \ M)
+    to_request = MapSet.difference(remote, local)
+
+    messages =
+      Enum.map(to_send, fn hash ->
+        {sender, {:gossip_item, gossip.me, get(gossip, hash), 0}}
+      end)
+
+    requests =
+      Enum.map(to_request, fn hash ->
+        {sender, {:gossip_request, gossip.me, hash}}
+      end)
+
+    messages ++ requests
+  end
+
+  # Send a requested item if it is available
+  def receive_request(gossip, sender, hash) do
+    if known?(gossip, hash) do
+      [{sender, {:gossip_item, gossip.me, get(gossip, hash), 0}}]
+    else
+      []
+    end
+  end
 end
