@@ -1,8 +1,9 @@
-defmodule Blockchain.Blockchain do
+defmodule Blockchain.Chain do
 
 
   alias Blockchain.WorldState
   alias Blockchain.Block
+  alias Blockchain.Transaction
 
 
   defstruct chain: %{},ht: %{}, states: %{}, bb: nil, d: nil, max_size: nil
@@ -37,27 +38,25 @@ defmodule Blockchain.Blockchain do
   def last(%__MODULE__{bb: bb}) do bb end
 
   #cherche la valeur associé au bloc bb
-  def last_block(%__MODULE__{chain: chain ,bb: bb}) do Map.fetch(chain,bb) end
+  def last_block(%__MODULE__{chain: chain ,bb: bb}) do Map.fetch!(chain,bb) end
 
   # cherche le world state du dernier bloc
-  def last_state(%__MODULE__{states: states , bb: bb}) do Map.fetch(states,bb) end
+  def last_state(%__MODULE__{states: states , bb: bb}) do Map.fetch!(states,bb) end
 
   # cherche la hauteur du dernier bloc
-  def last_height(%__MODULE__{chain: chain , bb: bb}) do Map.fetch(chain,bb).height end
-
   def height(%__MODULE__{ht: ht, bb: bb}), do: Map.fetch!(ht, bb)
 
-  def has_parent?(%__MODULE__{} = chain , %Block{} = block) do
-     if has_hash?(chain,block.parent), do:  :ok , else: {:error, :unknow_parent}
+  defp has_parent?(%__MODULE__{} = chain , %Block{} = block) do
+     if has_hash?(chain,block.parent), do:  :ok , else: {:error, :unknown_parent}
   end
 
-  def check_height(%__MODULE__{} = chain , %Block{} = block) do
+  defp check_height(%__MODULE__{} = chain , %Block{} = block) do
 
-    if block.height == chain.ht[block.parent] + +1 , do: :ok , else: {:error , :wrong_height}
+    if block.height == chain.ht[block.parent]  +1 , do: :ok , else: {:error , :wrong_height}
 
   end
 
-  def check_pow(%__MODULE__{} = chain , %Block{} = block) do
+  defp check_pow?(%__MODULE__{} = chain , %Block{} = block) do
     if Block.pow_ok?(block,chain.d), do: :ok , else: {:error , :invalid_pow}
   end
 
@@ -77,46 +76,77 @@ defmodule Blockchain.Blockchain do
   """
   # changer la difficulté , vérifier la fonction pow_ok pour voir si  c est ok car il n'y a pas de difficulté en place
 
-  def valid(%__MODULE__{} = tree ,  %Block{} = block  , difficulty , max_size) do
+  def valid(%__MODULE__{} = tree ,  %Block{} = block) do
     with :ok  <- Block.check_format(block,tree.max_size),
          :ok  <- has_parent?(tree,block),
          :ok  <- check_height(tree,block),
-         :ok  <- check_pow(tree,block) do
-           WorldState.apply_txs(Map.fetch(tree.states,block.parent), block.txs)
+         :ok  <- check_pow?(tree,block) do
+         WorldState.apply_txs(Map.fetch!(tree.states,block.parent), block.txs)
          end
 
+  end
 
+
+
+  # function adopt(B)
+  #   A := ancestor(bB, B)
+  #   X := bB ; while X ≠ A do M := M ∪ X.txs ; X := X.prev od    % roll back
+  #   X := B  ; while X ≠ A do M := M \ X.txs ; X := X.prev od    % replay
+  #   bB := B
+
+
+  def adopt(%__MODULE__{} = tree , hash) do
+
+    ancestor = ancestor(tree, tree.bb, hash)
+    rolled_back =  tree |> blocks_until(tree.bb, ancestor) |> Enum.flat_map(fn b -> b.txs  end)
+    applied = tree |> blocks_until(hash,ancestor) |> Enum.reverse() |> Enum.flat_map(fn b -> b.txs end)
+    {rolled_back , applied , %{tree | bb: hash}}
 
 
   end
 
-
-  def adopt() do
+  def ancestor(%__MODULE__{} = chain , x , y) do
+    cond do
+      x == y -> y # ou x
+      chain.ht[x] >= chain.ht[y] -> ancestor(chain , chain.chain[x].parent , y) # x sera le bloc pref
+      true -> ancestor(chain , x , chain.chain[y].parent) # y sera le bloc pref
+    end
 
   end
 
 
-  def ancestor() do
-
-  end
-
-
-  def add_block(%__MODULE__{} = tree , %Block{} = b) do
-
+  def add_block(%__MODULE__{} = tree , %Block{} = block) do
 
     cond do
 
+      # on check si toutes les transactions sont bien formées
 
-      has_hash?(tree,Block.block_hash(b)) -> {:error , :block_already_present}
+      not Enum.all?(block.txs, fn tx -> Transaction.check_format(tx) == :ok end) ->{:error , :invalid_tx}
 
 
+      # check si le block est déjà présent
+      has_hash?(tree,Block.block_hash(block)) -> {:error , :block_already_present}
 
+      #on va rajouter le block si le block même est valide
+      true -> with {:ok ,sigma} <- valid(tree,block) do
+
+        hash = Block.block_hash(block)
+
+        tree = %{
+          tree | chain: Map.put(tree.chain,hash,block),
+                ht: Map.put(tree.ht , hash ,Map.fetch!(tree.ht , block.parent) + 1),
+                states: Map.put(tree.states, hash , sigma )
+        }
+
+        if Map.fetch!(tree.ht , hash) > height(tree) do
+          {rolled_back , applied , tree} = adopt(tree, hash)
+          {:ok , tree, {:new_bB , rolled_back , applied}}
+        else {:ok , tree ,:side_branch}
+        end
+
+      end
 
     end
-
-    # vérifier si bien formé
-
-    # vérifier si block déjà présent dans la chain
 
   end
 
@@ -124,8 +154,13 @@ defmodule Blockchain.Blockchain do
     {:error , :not_a_block}
   end
 
+   # Blocs de `h` jusqu'à `a` (a exclu), tip en premier : le « while X ≠ A » des slides.
+  defp blocks_until(_c, a, a), do: []
 
-
+  defp blocks_until(c, h, a) do
+    b = Map.fetch!(c.chain, h)
+    [b | blocks_until(c, b.parent, a)]
+  end
 
 
 end
