@@ -95,7 +95,7 @@ defmodule Blockchain.Block do
     cond do
       not is_integer(block.height) or block.height  < 1   -> {:error , :invalid_height}
       not is_binary(block.parent) or byte_size(block.parent) != 32  -> {:error , :invalid_parent}
-      not is_integer(block.nonce) -> {:error, :invalid_nonce}
+      not is_integer(block.nonce) or block.nonce < 0 -> {:error, :invalid_nonce}
       not is_list(block.txs) or length(block.txs) > size -> {:error, :too_many_txs}
       not Enum.all?(block.txs, &Transaction.valid_signature?/1) -> {:error, :invalid_tx}
       length(Enum.uniq_by(block.txs , fn tx -> {tx.from , tx.nonce} end)) != length(block.txs) -> {:error, :duplicate_tx}
