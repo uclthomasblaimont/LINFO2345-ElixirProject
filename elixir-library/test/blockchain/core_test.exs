@@ -3,7 +3,7 @@ defmodule Blockchain.CoreTest do
 
   alias Blockchain.Core
   alias Blockchain.Block
-  alias Blockchain.Blockchain, as: BlockTree
+  alias Blockchain.Chain, as: BlockTree
   alias Blockchain.Transaction
   alias Blockchain.WorldState
   alias Blockchain.Mempool
@@ -76,8 +76,7 @@ defmodule Blockchain.CoreTest do
     assert Gossip.hashes(state.gossip) == []
     assert BlockTree.height(state.tree) == 0
 
-    assert BlockTree.last_state(state.tree) ==
-             {:ok, ctx.genesis}
+    assert BlockTree.last_state(state.tree) == ctx.genesis
   end
 
   test "accept a valid local transaction", ctx do
@@ -92,8 +91,7 @@ defmodule Blockchain.CoreTest do
     assert Gossip.known?(state.gossip, hash)
 
     # A pending transaction must not modify the world state.
-    assert BlockTree.last_state(state.tree) ==
-             {:ok, ctx.genesis}
+    assert BlockTree.last_state(state.tree) == ctx.genesis
   end
 
   test "reject duplicate transactions", ctx do

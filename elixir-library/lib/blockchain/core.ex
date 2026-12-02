@@ -4,7 +4,7 @@ defmodule Blockchain.Core do
   alias Blockchain.Transaction
   alias Blockchain.Mempool
   alias Blockchain.Gossip
-  alias Blockchain.Blockchain, as: BlockTree
+  alias Blockchain.Chain, as: BlockTree
 
   alias ElixirLibrary.DistributionEmulator
 
@@ -71,7 +71,7 @@ defmodule Blockchain.Core do
          hash = Transaction.hash(tx),
          false <- Gossip.known?(state.gossip, hash),
          # worldstate actuel
-         {:ok, world_state} <- BlockTree.last_state(state.tree),
+         world_state = BlockTree.last_state(state.tree),
          {:ok, pool} <- Mempool.add(state.mempool, world_state, tx) do
       {gossip, messages} =
         case origin do
