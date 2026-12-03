@@ -32,7 +32,7 @@ defmodule Tests.TransactionTest do
     assert Transaction.check_format(%{tx | amount: 0}) == {:error, :invalid_amount}
     assert Transaction.check_format(%{tx | amount: -1}) == {:error, :invalid_amount}
     assert Transaction.check_format(%{tx | nonce: -1}) == {:error, :invalid_nonce}
-    # assert Transaction.check_format(%{tx | nonce: 0}) == {:error , :invalid_nonce}
+    # assert Transaction.check_format(%{tx | nonce: 0}) == {:error , :invalid_nonce
     assert Transaction.check_format(%{tx | nonce: "1"}) == {:error, :invalid_nonce}
     assert Transaction.check_format(%{tx | to: nil}) == {:error, :invalid_to}
     assert Transaction.check_format(%{tx | to: "test"}) == {:error, :invalid_to}

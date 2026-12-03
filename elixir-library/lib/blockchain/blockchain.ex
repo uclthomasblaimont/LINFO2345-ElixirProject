@@ -140,8 +140,8 @@ defmodule Blockchain.Chain do
 
         if Map.fetch!(tree.ht , hash) > height(tree) do
           {rolled_back , applied , tree} = adopt(tree, hash)
-          {:ok , tree, {:new_bB , rolled_back , applied}}
-        else {:ok , tree ,:side_branch}
+          {:ok , tree, {:new_bB , rolled_back , applied}} # fork solved
+        else {:ok , tree ,:side_branch} # branch continues
         end
 
       end
