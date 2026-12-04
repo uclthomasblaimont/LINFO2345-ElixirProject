@@ -55,7 +55,7 @@ defmodule Blockchain.Block do
     :crypto.hash(:sha256, header(block))
   end
 
-  def target(d) when is_integer(d) when d >= 0 and d <= 256 do
+  def target(d) when is_integer(d) and d >= 0 and d <= 256 do
     Integer.pow(2, 256 - d)
   end
 

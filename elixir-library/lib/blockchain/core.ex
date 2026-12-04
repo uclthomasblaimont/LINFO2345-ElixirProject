@@ -22,6 +22,8 @@ defmodule Blockchain.Core do
         state = %{
           tree: BlockTree.new(config.genesis, config.target, config.max_size),
           mempool: Mempool.new(),
+          # keep deferred transactions that cannot be applied yet
+          deferred_txs: %{},
           gossip: Gossip.new(config.peers, self(), config.fanout, config.htl_init),
           ae_interval: config.ae_interval
         }
@@ -170,32 +172,26 @@ defmodule Blockchain.Core do
     Process.send_after(self(), :anti_entropy_tick, state.ae_interval)
   end
 
-  # Retrieve transactions from the accepted gossip history
-  defp known_transactions(gossip) do
-    gossip.known
-    |> Map.values()
-    |> Enum.flat_map(fn
-      %Transaction{} = tx -> [tx]
-      %Block{txs: txs} -> txs
-      _other -> []
-    end)
-  end
-
-  # Reconcile pending transactions with the new main chain
+  # Update the mempool after a new block is accepted on the main chain (reconcile trans with new main chain)
   defp update_mempool(state, rolled_back, applied) do
     world_state = BlockTree.last_state(state.tree)
 
+    # Rmv transactions that were rolled back and re-apply them to new world state, then rmv trans that were applied in the new block
+    abandoned = Map.new(rolled_back, fn tx -> {Transaction.hash(tx), tx} end)
+
+    # Candidates = Pending U Deferred U Abandoned
     candidates =
-      (rolled_back ++ known_transactions(state.gossip)) |> Enum.uniq_by(&Transaction.hash/1)
+      state.mempool
+      |> Map.merge(state.deferred_txs)
+      |> Map.merge(abandoned)
+      |> Mempool.remove_txs(applied)
 
-    pool =
-      Mempool.reconcile(
-        state.mempool,
-        world_state,
-        candidates,
-        applied
-      )
+    # Recup uniqmt les transactions valides qui peuvent retourner ds la mempool
+    pool = Mempool.revalidate(candidates, world_state)
 
-    %{state | mempool: pool}
+    # Garde les transactions qui ne peuvent pas encore être appliquées MAIS qui sont candidates
+    deferred = Map.drop(candidates, Map.keys(pool))
+
+    %{state | mempool: pool, deferred_txs: deferred}
   end
 end
