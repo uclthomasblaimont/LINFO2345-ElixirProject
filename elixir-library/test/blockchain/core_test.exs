@@ -24,7 +24,7 @@ defmodule Blockchain.CoreTest do
 
     config = %{
       genesis: genesis,
-      target: Block.target(8),
+      target: Block.target(0),
       max_size: 10,
       peers: [core],
       fanout: 3,
@@ -127,5 +127,27 @@ defmodule Blockchain.CoreTest do
 
     assert Mempool.contains?(state.mempool, hash)
     assert Gossip.known?(state.gossip, hash)
+  end
+
+  test "accept a valid block and remove confirmed transaction", ctx do
+    tx = create_tx(ctx, 20, 1)
+
+    send(ctx.core, {:submit_transaction, tx})
+
+    block = Block.candidate(Block.genesis(), [tx], 1)
+
+    send(ctx.core, {:gossip_item, self(), block, 0})
+
+    state = get_state(ctx.core)
+    world_state = BlockTree.last_state(state.tree)
+
+    assert BlockTree.height(state.tree) == 1
+
+    assert WorldState.get_balance(world_state, ctx.alice) == 80
+    assert WorldState.get_balance(world_state, ctx.bob) == 120
+
+    refute Mempool.contains?(state.mempool, Transaction.hash(tx))
+
+    assert Gossip.known?(state.gossip, Block.block_hash(block))
   end
 end
