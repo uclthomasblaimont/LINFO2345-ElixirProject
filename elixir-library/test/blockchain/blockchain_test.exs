@@ -23,6 +23,8 @@ defmodule Blockchain.BlockchainTest do
     tx1 = Transaction.new(p1_pub,p1_priv,p2,10,1)
     tx2 = Transaction.new(p1_pub,p1_priv,p2,20,2)
     tx3 = Transaction.new(p2_pub,p2_priv,p1,5,1)
+    tx4 = Transaction.new(p2_pub,p2_priv,p1,10,2)
+    tx5 = Transaction.new(p1_pub,p1_priv,p2,10,2)
 
 
     %{
@@ -32,6 +34,8 @@ defmodule Blockchain.BlockchainTest do
       tx1: tx1,
       tx2: tx2,
       tx3: tx3,
+      tx4: tx4,
+      tx5: tx5,
       p1: p1,
       p2: p2
 
@@ -172,6 +176,51 @@ defmodule Blockchain.BlockchainTest do
     assert Chain.last(chain) == Block.block_hash(b1)
     assert Chain.has_hash?(chain,Block.block_hash(b1_bis)) # vérifie si le hash est dans la chaine
     assert Chain.height(chain) == 1
+
+
+  end
+
+
+  test "fork :  on bascule dans une autre branche" , c do
+
+
+    b1 = Block.candidate(c.genesis, [c.tx1, c.tx2], 1)
+    b1_bis = Block.candidate(c.genesis, [c.tx1], 2)
+    b2 = Block.candidate(b1_bis, [c.tx3], 3)
+
+    # g -- b1  ---> [tx1,tx2]
+    # g -- b1_bis -- b2 [tx1,tx3]
+
+    {:ok , chain , _ } = Chain.add_block(c.chain , b1)
+    {:ok, chain , new_branch} = Chain.add_block(chain , b1_bis)
+    assert {:ok, chain, {:new_bB, rolled_back, applied}} = Chain.add_block(chain, b2)
+
+    assert rolled_back  == [c.tx1 , c.tx2]
+    assert applied == [c.tx1,c.tx3]
+
+    assert Chain.last(chain) == Block.block_hash(b2)
+    assert Chain.height(chain) == 2
+
+
+    assert WorldState.get_balance(Chain.last_state(chain) , c.p1 ) == 95
+    assert WorldState.get_balance(Chain.last_state(chain), c.p2) == 105
+
+  end
+
+
+  test " fork - hard : on bascule dans une autre branche" , c do
+
+    b1 = Block.candidate(c.genesis, [c.tx1, c.tx2, c.tx3], 1)
+    b1_bis = Block.candidate(c.genesis, [c.tx1,c.tx4], 2)
+    b2 = Block.candidate(b1_bis, [c.tx5], 3)
+
+    {:ok , chain , _} = Chain.add_block(c.chain , b1)
+    {:ok , chain , :side_branch } = Chain.add_block(chain, b1_bis)
+    assert {:ok , chain , {:new_bB , rolled_back , applied}} = Chain.add_block(chain,b2)
+    assert rolled_back == [c.tx1, c.tx2, c.tx3]     # txs de b1, la branche abandonnée
+    assert applied == [c.tx1, c.tx4, c.tx5]         # txs de b1_bis puis b2, dans l'ordre
+    assert Chain.last(chain) == Block.block_hash(b2)
+    assert Chain.height(chain) == 2
 
 
   end
