@@ -121,7 +121,7 @@ defmodule Blockchain.Chain do
 
       # on check si toutes les transactions sont bien formées
 
-      not Enum.all?(block.txs, fn tx -> Transaction.check_format(tx) == :ok end) ->{:error , :invalid_tx}
+      not is_list(block.txs) or not Enum.all?(block.txs, fn tx -> Transaction.check_format(tx) == :ok end) ->{:error , :invalid_tx}
 
 
       # check si le block est déjà présent
