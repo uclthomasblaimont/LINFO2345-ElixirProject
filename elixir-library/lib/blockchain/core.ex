@@ -5,6 +5,7 @@ defmodule Blockchain.Core do
   alias Blockchain.Mempool
   alias Blockchain.Gossip
   alias Blockchain.Chain, as: BlockTree
+  alias Blockchain.Block
 
   alias ElixirLibrary.DistributionEmulator
 
@@ -12,9 +13,17 @@ defmodule Blockchain.Core do
   def core_loop do
     receive do
       {:init, config} ->
+        # Initialize the protocol's rdm generator
+        seed = Application.get_env(:elixir_library, :coordinate_seed, 1)
+        node_id = Process.get(:node_id, 0)
+
+        :rand.seed(:exsss, {seed, node_id, 2})
+
         state = %{
           tree: BlockTree.new(config.genesis, config.target, config.max_size),
           mempool: Mempool.new(),
+          # keep deferred transactions that cannot be applied yet
+          deferred_txs: %{},
           gossip: Gossip.new(config.peers, self(), config.fanout, config.htl_init),
           ae_interval: config.ae_interval
         }
@@ -38,14 +47,22 @@ defmodule Blockchain.Core do
         state = handle_transaction(state, tx, {:remote, sender, htl})
         loop(state)
 
+      # Block received through Gossip
+      {:gossip_item, sender, %Block{} = block, htl}
+      when is_integer(htl) and htl >= 0 ->
+        state = handle_block(state, block, {:remote, sender, htl})
+        loop(state)
+
       # Anti-entropy: receive known hashes
-      {:gossip_hashes, sender, hashes} ->
+      {:gossip_hashes, sender, hashes}
+      when is_pid(sender) and is_list(hashes) ->
         messages = Gossip.receive_hashes(state.gossip, sender, hashes)
         send_messages(messages)
         loop(state)
 
       # Anti-entropy: receive a request
-      {:gossip_request, sender, hash} ->
+      {:gossip_request, sender, hash}
+      when is_pid(sender) ->
         messages = Gossip.receive_request(state.gossip, sender, hash)
         send_messages(messages)
         loop(state)
@@ -62,9 +79,14 @@ defmodule Blockchain.Core do
       {:get_state, caller} ->
         send(caller, {:core_state, self(), state})
         loop(state)
+
+      # Ignore unsupported messages
+      _other ->
+        loop(state)
     end
   end
 
+  # TRANSACTIONS
   # Validate, store and disseminate a transaction
   defp handle_transaction(state, tx, origin) do
     with :ok <- Transaction.check_format(tx),
@@ -93,15 +115,83 @@ defmodule Blockchain.Core do
     end
   end
 
+  # BLOCKS
+  # Validate, store and disseminate a block.
+  defp handle_block(state, block, origin) do
+    case BlockTree.add_block(state.tree, block) do
+      {:ok, tree, result} ->
+        hash = Block.block_hash(block)
+
+        {gossip, messages} =
+          case origin do
+            :local ->
+              Gossip.broadcast(state.gossip, hash, block)
+
+            {:remote, sender, htl} ->
+              Gossip.accept(state.gossip, hash, block, sender, htl)
+          end
+
+        state = %{state | tree: tree, gossip: gossip}
+
+        state =
+          case result do
+            # Update mempool when we're sure that the block is on the main chain (not a side branch)
+            {:new_bB, rolled_back, applied} ->
+              update_mempool(state, rolled_back, applied)
+
+            # Do nothing if the block is on a side branch
+            :side_branch ->
+              state
+          end
+
+        send_messages(messages)
+
+        state
+
+      {:error, _reason} ->
+        state
+    end
+  end
+
   # All inter-core communication uses the network emulator
   defp send_messages(messages) do
-    Enum.each(messages, fn {destination, message} ->
-      DistributionEmulator.send_m(destination, message)
-    end)
+    # Save l'état courant du générateur
+    random_state = :rand.export_seed()
+
+    try do
+      Enum.each(messages, fn {destination, message} ->
+        DistributionEmulator.send_m(destination, message)
+      end)
+    after
+      :rand.seed(random_state)
+    end
   end
 
   # Schedule the next anti-entropy exchange
   defp schedule_anti_entropy(state) do
     Process.send_after(self(), :anti_entropy_tick, state.ae_interval)
+  end
+
+  # Update the mempool after a new block is accepted on the main chain (reconcile trans with new main chain)
+  defp update_mempool(state, rolled_back, applied) do
+    world_state = BlockTree.last_state(state.tree)
+
+    # Rmv transactions that were rolled back and re-apply them to new world state, then rmv trans that were applied in the new block
+    abandoned = Map.new(rolled_back, fn tx -> {Transaction.hash(tx), tx} end)
+
+    # Candidates = Pending U Deferred U Abandoned
+    candidates =
+      state.mempool
+      |> Map.merge(state.deferred_txs)
+      |> Map.merge(abandoned)
+      |> Mempool.remove_txs(applied)
+
+    # Recup uniqmt les transactions valides qui peuvent retourner ds la mempool
+    pool = Mempool.revalidate(candidates, world_state)
+
+    # Garde les transactions qui ne peuvent pas encore être appliquées MAIS qui sont candidates
+    deferred = Map.drop(candidates, Map.keys(pool))
+
+    %{state | mempool: pool, deferred_txs: deferred}
   end
 end

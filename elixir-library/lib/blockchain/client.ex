@@ -8,6 +8,15 @@ defmodule Blockchain.Client do
     interval = Keyword.get(opts, :interval, 200)
     amount = Keyword.get(opts, :amount, 1)
 
+    # Ici on va check que les args sont valides pr éviter une espérience avec des paramètres incohérents
+    unless is_integer(interval) and interval > 0 do
+      raise ArgumentError, "interval must be a positive integer >_<"
+    end
+
+    unless is_integer(amount) and amount > 0 do
+      raise ArgumentError, "amount must be a positive integer >_<"
+    end
+
     my_address = Transaction.address(public_key)
 
     recipients = addresses |> Enum.uniq() |> Enum.reject(fn address -> address == my_address end)

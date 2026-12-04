@@ -24,7 +24,7 @@ defmodule Blockchain.CoreTest do
 
     config = %{
       genesis: genesis,
-      target: Block.target(8),
+      target: Block.target(0),
       max_size: 10,
       peers: [core],
       fanout: 3,
@@ -127,5 +127,92 @@ defmodule Blockchain.CoreTest do
 
     assert Mempool.contains?(state.mempool, hash)
     assert Gossip.known?(state.gossip, hash)
+  end
+
+  test "accept a valid block and remove confirmed transaction", ctx do
+    tx = create_tx(ctx, 20, 1)
+
+    send(ctx.core, {:submit_transaction, tx})
+
+    block = Block.candidate(Block.genesis(), [tx], 1)
+
+    send(ctx.core, {:gossip_item, self(), block, 0})
+
+    state = get_state(ctx.core)
+    world_state = BlockTree.last_state(state.tree)
+
+    assert BlockTree.height(state.tree) == 1
+
+    assert WorldState.get_balance(world_state, ctx.alice) == 80
+    assert WorldState.get_balance(world_state, ctx.bob) == 120
+
+    refute Mempool.contains?(state.mempool, Transaction.hash(tx))
+
+    assert Gossip.known?(state.gossip, Block.block_hash(block))
+  end
+
+  test "accept a block after receiving its missing parent", ctx do
+    b1 = Block.candidate(Block.genesis(), [], 1)
+    b2 = Block.candidate(b1, [], 2)
+
+    # Receive the child before its parent.
+    send(ctx.core, {:gossip_item, self(), b2, 0})
+
+    state = get_state(ctx.core)
+
+    assert BlockTree.height(state.tree) == 0
+    refute Gossip.known?(state.gossip, Block.block_hash(b2))
+
+    # Receive the parent.
+    send(ctx.core, {:gossip_item, self(), b1, 0})
+
+    # Receive the child again.
+    send(ctx.core, {:gossip_item, self(), b2, 0})
+
+    state = get_state(ctx.core)
+
+    assert BlockTree.height(state.tree) == 2
+    assert Gossip.known?(state.gossip, Block.block_hash(b2))
+  end
+
+  test "restore transactions that become valid after a fork", ctx do
+    tx1 = create_tx(ctx, 20, 1)
+    tx2 = create_tx(ctx, 30, 2)
+
+    send(ctx.core, {:submit_transaction, tx1})
+    send(ctx.core, {:submit_transaction, tx2})
+
+    # The first branch confirms tx2 and invalidates tx1.
+    b1 = Block.candidate(Block.genesis(), [tx2], 1)
+
+    send(ctx.core, {:gossip_item, self(), b1, 0})
+
+    state = get_state(ctx.core)
+
+    assert Mempool.size(state.mempool) == 0
+
+    # A competing branch has the same height.
+    b1_alt = Block.candidate(Block.genesis(), [], 2)
+
+    send(ctx.core, {:gossip_item, self(), b1_alt, 0})
+
+    state = get_state(ctx.core)
+
+    assert BlockTree.last(state.tree) == Block.block_hash(b1)
+
+    # The competing branch becomes strictly longer.
+    b2_alt = Block.candidate(b1_alt, [], 2)
+
+    send(ctx.core, {:gossip_item, self(), b2_alt, 0})
+
+    state = get_state(ctx.core)
+
+    assert BlockTree.last(state.tree) == Block.block_hash(b2_alt)
+    assert BlockTree.last_state(state.tree) == ctx.genesis
+
+    assert Mempool.contains?(state.mempool, Transaction.hash(tx1))
+    assert Mempool.contains?(state.mempool, Transaction.hash(tx2))
+
+    assert Mempool.size(state.mempool) == 2
   end
 end
