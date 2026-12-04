@@ -121,7 +121,7 @@ defmodule Blockchain.Chain do
 
       # on check si toutes les transactions sont bien formées
 
-      not Enum.all?(block.txs, fn tx -> Transaction.check_format(tx) == :ok end) ->{:error , :invalid_tx}
+      not is_list(block.txs) or not Enum.all?(block.txs, fn tx -> Transaction.check_format(tx) == :ok end) ->{:error , :invalid_tx}
 
 
       # check si le block est déjà présent
@@ -140,8 +140,8 @@ defmodule Blockchain.Chain do
 
         if Map.fetch!(tree.ht , hash) > height(tree) do
           {rolled_back , applied , tree} = adopt(tree, hash)
-          {:ok , tree, {:new_bB , rolled_back , applied}}
-        else {:ok , tree ,:side_branch}
+          {:ok , tree, {:new_bB , rolled_back , applied}} # fork solved
+        else {:ok , tree ,:side_branch} # branch continues
         end
 
       end
