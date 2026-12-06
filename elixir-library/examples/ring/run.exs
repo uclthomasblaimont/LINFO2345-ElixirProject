@@ -20,6 +20,8 @@ Code.require_file("ring_driver.ex", __DIR__)
 # is out of scope here): one `opts` keyword list to edit and rerun.
 number_of_nodes = 5
 
+params = %{difficulty_bits: 8}
+
 opts = [
   seed: 1,
   # Uncomment exactly one of the lines below at a time (rerun after each)
@@ -44,4 +46,4 @@ opts = [
   # loss_rate: 30,
 ]
 
-Examples.Ring.Master.start(number_of_nodes, opts)
+Blockchain.Master.start(number_of_nodes, opts, params)

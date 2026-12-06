@@ -1,100 +1,60 @@
-defmodule Blockchain.Driver do
-  alias Blockchain.Client
-  alias ElixirLibrary.Peer
+defmodule Blockchain.Master do
+  alias ElixirLibrary.Crypto
+  alias ElixirLibrary.ExperimentController
 
-  # Délai max de 2sec pr récup l'état final du core (!! Fauck check avec ExperimentController!!)
-  @final_timeout 2000
+  alias Blockchain.Block
+  alias Blockchain.Transaction
+  alias Blockchain.WorldState
 
-  def driver(master, core_pid) do
-    send(master, {:started, self()})
+  @defaults %{
+    init_balance: 100,
+    max_size: 10,
+    difficulty: 8,
+    hash_delay: 5,
+    tx_interval: 200,
+    ae_period: 500,
+    fanout: 3,
+    htl: 3,
+    running_time: 10_000
+  }
 
-    receive do
-      {:blockchain_go, core_pids, config} ->
-        # Build the initial state to send to the core process
-        init =
-          config
-          |> Map.take([
-            :genesis,
-            :target,
-            :max_size,
-            :fanout,
-            :htl_init,
-            :ae_interval,
-            :mining_delay
-          ])
-          |> Map.put(:peers, core_pids)
+  def start(number_of_nodes \\ 5, opts \\ [], params \\ %{}) do
+    config = build_config(number_of_nodes, Map.merge(@defaults, params))
 
-        send(core_pid, {:init, init})
-        # Start mining immediately after initialization
-        send(core_pid, :start_mining)
+    {results, crashed} =
+      ExperimentController.run(
+        number_of_nodes,
+        &Blockchain.Core.core_loop/0,
+        &Blockchain.Driver.driver/2,
+        fn core_pids -> {:blockchain_go, core_pids, config} end,
+        config.running_time,
+        opts
+      )
 
-        client =
-          Client.start_link(core_pid, config.keys[Peer.node_id()], config.addresses,
-            interval: config.tx_interval
-          )
+    # Print the results
+    IO.puts("Results: #{map_size(results)} reported, #{crashed} crashed")
 
-        collect(master, core_pid, client)
-    end
+    {results, crashed}
   end
 
-  defp collect(master, core_pid, client) do
-    receive do
-      {:stop, ^master} ->
-        Client.stop(client)
+  def build_config(number_of_nodes, params) do
+    keys = Map.new(1..number_of_nodes, fn i -> {i, Crypto.generate_keypair()} end)
 
-        # Stop mining bf requesting final state
-        send(core_pid, :stop_mining)
+    addresses =
+      for i <- 1..number_of_nodes do
+        {pub, _priv} = keys[i]
+        Transaction.address(pub)
+      end
 
-        result = final_state(core_pid)
-
-        print_final(result)
-
-        Peer.finish(master, core_pid, result)
-    end
-  end
-
-  defp balance(%{balance: b}), do: b
-  defp balance(b), do: b
-
-  defp short(hash) when is_binary(hash),
-    do: hash |> Base.encode16(case: :lower) |> binary_part(0, 8)
-
-  defp short(other), do: inspect(other)
-
-  defp final_state(core_pid) do
-    send(core_pid, {:get_final, self()})
-
-    receive do
-      {:final, result} -> Map.put(result, :node, Peer.node_name())
-    after
-      @final_timeout -> :no_answer
-    end
-  end
-
-  # Statement §3.4: each node prints its main-chain height, the hash of its
-  # last block, and the balance of every account.
-  defp print_final(:no_answer) do
-    IO.puts("#{prefix()} no final state (core did not answer)")
-  end
-
-  defp print_final(result) do
-    balances =
-      result
-      |> Map.get(:balances, %{})
-      |> Enum.sort()
-      |> Enum.map(fn {address, account} -> "#{short(address)}=#{balance(account)}" end)
-      |> Enum.join(", ")
-
-    IO.puts(
-      "#{prefix()} final height #{result.height}, last block #{short(result.tip)}, " <>
-        "balances [#{balances}]"
-    )
-  end
-
-  # "[1532 ms] node-3:", the log format of the statement (§5)
-  defp prefix do
-    start = Application.get_env(:elixir_library, :experiment_start)
-    elapsed = if start, do: System.monotonic_time(:millisecond) - start, else: 0
-    "[#{elapsed} ms] #{Peer.node_name()}:"
+    # Build the configuration map with the provided params and generated keys/addresses
+    Map.merge(params, %{
+      keys: keys,
+      addresses: addresses,
+      genesis: WorldState.new(addresses, params.init_balance),
+      target: Block.target(params.difficulty),
+      mining_delay: params.hash_delay,
+      ae_interval: params.ae_period,
+      htl_init: params.htl
+    })
   end
 end

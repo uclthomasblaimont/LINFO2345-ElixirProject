@@ -1,4 +1,5 @@
 defmodule Blockchain.Master do
+
   alias ElixirLibrary.Crypto
   alias ElixirLibrary.ExperimentController
 
