@@ -2,6 +2,9 @@ defmodule Blockchain.Driver do
   alias Blockchain.Client
   alias ElixirLibrary.Peer
 
+  # Délai max de 2sec pr récup l'état final du core (!! Fauck check avec ExperimentController!!)
+  @final_timeout 2000
+
   def driver(master, core_pid) do
     send(master, {:started, self()})
 
@@ -10,7 +13,10 @@ defmodule Blockchain.Driver do
         init = Map.merge(config, %{peers: core_pids, driver: self()})
         send(core_pid, {:init, init})
 
-        client = Client.start_link(core_pid,config.keys[Peer.node.id()],config.addresses,interval: config.tx_interval)
+        client =
+          Client.start_link(core_pid, config.keys[Peer.node_id()], config.addresses,
+            interval: config.tx_interval
+          )
 
         collect(master, core_pid, client)
     end
@@ -18,14 +24,12 @@ defmodule Blockchain.Driver do
 
   defp collect(master, core_pid, clients) do
     receive do
-
       {:stop, ^master} ->
-      Client.stop(clients)
-      result = final_state(core_pid)
-      Peer.finish(master, core_pid, result)
+        Client.stop(clients)
+        result = final_state(core_pid)
+        Peer.finish(master, core_pid, result)
     end
   end
-
 
   defp balance(%{balance: b}), do: b
   defp balance(b), do: b
@@ -71,7 +75,4 @@ defmodule Blockchain.Driver do
     elapsed = if start, do: System.monotonic_time(:millisecond) - start, else: 0
     "[#{elapsed} ms] #{Peer.node_name()}:"
   end
-
-
-
 end
