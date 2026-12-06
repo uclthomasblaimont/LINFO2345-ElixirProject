@@ -1,7 +1,6 @@
 defmodule Blockchain.Core do
   # Main blockchain protocol process. coordinates the mempool, block tree and gossip
 
-  alias GenLSP.TypeAlias.LSPObject
   alias Blockchain.Transaction
   alias Blockchain.Mempool
   alias Blockchain.Gossip
@@ -202,7 +201,7 @@ defmodule Blockchain.Core do
             Logging.event_message("mined block #{block.height} (hash #{Logging.short(hash)}..., #{length(block.txs)} txs: #{txs})")
 
           {_, {:new_bB, _ , _}} when block.parent == old_tip ->
-            Logging.event_message("received block #{block.height} from #{from.(origin)} , new tip ")
+            Logging.event_message("received block #{block.height} from #{from.(origin)} , new tip " )
 
           {_, {:new_bB , rolled_back ,_}} -> Logging.event_message("received block #{block.height} from #{from.(origin)} , switch to new tip (#{length(rolled_back)} txs rolled back)")
 

@@ -3,9 +3,9 @@ defmodule Blockchain.Logging do
 
   alias ElixirLibrary.Peer
 
-  def event_message(message) do
+  def event_message(message , color \\ :default_color) do
 
-    IO.puts("[#{elapsed()} ms] #{Peer.node_name()}: #{message}")
+    IO.puts(IO.ANSI.format([color,"[#{elapsed()} ms] #{Peer.node_name()}: #{message}"]))
 
   end
 
@@ -19,10 +19,6 @@ defmodule Blockchain.Logging do
 
 
   def short(hash) when is_binary(hash) , do: hash |> Base.encode16(case: :lower) |> binary_part(0,8)
-
-
-
-
 
 
 end
