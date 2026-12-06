@@ -6,6 +6,7 @@ defmodule Blockchain.Core do
   alias Blockchain.Gossip
   alias Blockchain.Chain, as: BlockTree
   alias Blockchain.Block
+  alias Blockchain.Mining
 
   alias ElixirLibrary.DistributionEmulator
 
@@ -25,7 +26,12 @@ defmodule Blockchain.Core do
           # keep deferred transactions that cannot be applied yet
           deferred_txs: %{},
           gossip: Gossip.new(config.peers, self(), config.fanout, config.htl_init),
-          ae_interval: config.ae_interval
+          ae_interval: config.ae_interval,
+          # Pour le mining
+          mining_job: nil,
+          mining_enabled: false,
+          mining_delay: Map.get(config, :mining_delay, 5),
+          miner_id: Map.get(config, :miner_id, node_id)
         }
 
         schedule_anti_entropy(state)
@@ -41,6 +47,8 @@ defmodule Blockchain.Core do
         state = handle_transaction(state, tx, :local)
         loop(state)
 
+      # ---- GOSSIP ---- #
+
       # Transaction received through Gossip
       {:gossip_item, sender, %Transaction{} = tx, htl}
       when is_integer(htl) and htl >= 0 ->
@@ -52,6 +60,8 @@ defmodule Blockchain.Core do
       when is_integer(htl) and htl >= 0 ->
         state = handle_block(state, block, {:remote, sender, htl})
         loop(state)
+
+      # ---- ANTI-ENTROPY ---- #
 
       # Anti-entropy: receive known hashes
       {:gossip_hashes, sender, hashes}
@@ -80,13 +90,52 @@ defmodule Blockchain.Core do
         send(caller, {:core_state, self(), state})
         loop(state)
 
+      # ---- MINING ---- #
+
+      # Start mining during the work phase.
+      :start_mining ->
+        if state.mining_enabled do
+          loop(state)
+        else
+          state = %{state | mining_enabled: true}
+          loop(restart_mining(state))
+        end
+
+      # Stop mining.
+      :stop_mining ->
+        state = cancel_mining(state)
+        loop(%{state | mining_enabled: false})
+
+      # A local miner found a block.
+      {:mined_block, ref, %Block{} = block} ->
+        case state.mining_job do
+          {_pid, ^ref} ->
+            state = %{state | mining_job: nil}
+            state = handle_block(state, block, :local)
+
+            # Restart if handle_block did not already start a new job.
+            state =
+              if state.mining_job == nil do
+                restart_mining(state)
+              else
+                state
+              end
+
+            loop(state)
+
+          _other ->
+            # Ignore results from obsolete mining jobs.
+            loop(state)
+        end
+
+      # ---- OTHERWISE ---- #
       # Ignore unsupported messages
       _other ->
         loop(state)
     end
   end
 
-  # TRANSACTIONS
+  # ===== TRANSACTIONS ===== #
   # Validate, store and disseminate a transaction
   defp handle_transaction(state, tx, origin) do
     with :ok <- Transaction.check_format(tx),
@@ -115,7 +164,7 @@ defmodule Blockchain.Core do
     end
   end
 
-  # BLOCKS
+  # ===== BLOCKS ===== #
   # Validate, store and disseminate a block.
   defp handle_block(state, block, origin) do
     case BlockTree.add_block(state.tree, block) do
@@ -135,9 +184,9 @@ defmodule Blockchain.Core do
 
         state =
           case result do
-            # Update mempool when we're sure that the block is on the main chain (not a side branch)
+            # Update mempool when we're sure that the block is on the main chain (not a side branch) + restart mining (SimpleBlockain slide 18)
             {:new_bB, rolled_back, applied} ->
-              update_mempool(state, rolled_back, applied)
+              state |> update_mempool(rolled_back, applied) |> restart_mining()
 
             # Do nothing if the block is on a side branch
             :side_branch ->
@@ -152,6 +201,57 @@ defmodule Blockchain.Core do
         state
     end
   end
+
+  # ===== MINING ===== #
+  # Cancel the current mining job
+  defp cancel_mining(%{mining_job: nil} = state) do
+    state
+  end
+
+  defp cancel_mining(state) do
+    Mining.stop(state.mining_job)
+
+    %{state | mining_job: nil}
+  end
+
+  # Don't start mining when disabled
+  defp restart_mining(%{mining_enabled: false} = state) do
+    state
+  end
+
+  # Start mining on the current main-chain tip
+  defp restart_mining(state) do
+    state = cancel_mining(state)
+
+    parent = BlockTree.last_block(state.tree)
+    world_state = BlockTree.last_state(state.tree)
+
+    transactions =
+      Mempool.select(
+        state.mempool,
+        world_state,
+        state.tree.max_size
+      )
+
+    candidate =
+      Block.candidate(
+        parent,
+        transactions,
+        state.miner_id
+      )
+
+    job =
+      Mining.start(
+        self(),
+        candidate,
+        state.tree.d,
+        state.mining_delay
+      )
+
+    %{state | mining_job: job}
+  end
+
+  # ===== NETWORK COMM ===== #
 
   # All inter-core communication uses the network emulator
   defp send_messages(messages) do
