@@ -128,6 +128,21 @@ defmodule Blockchain.Core do
             loop(state)
         end
 
+      # Return the final blockchain state to the Driver
+      {:get_final, caller} ->
+        result = %{
+          height: BlockTree.height(state.tree),
+          tip: BlockTree.last(state.tree),
+          balances: BlockTree.last_state(state.tree),
+          pending_txs: Mempool.size(state.mempool),
+          deferred_txs: map_size(state.deferred_txs),
+          known_blocks: map_size(state.tree.chain) - 1
+        }
+
+        send(caller, {:final, result})
+
+        loop(state)
+
       # ---- OTHERWISE ---- #
       # Ignore unsupported messages
       _other ->
