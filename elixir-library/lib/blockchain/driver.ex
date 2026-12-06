@@ -10,8 +10,23 @@ defmodule Blockchain.Driver do
 
     receive do
       {:blockchain_go, core_pids, config} ->
-        init = Map.merge(config, %{peers: core_pids, driver: self()})
+        # Build the initial state to send to the core process
+        init =
+          config
+          |> Map.take([
+            :genesis,
+            :target,
+            :max_size,
+            :fanout,
+            :htl_init,
+            :ae_interval,
+            :mining_delay
+          ])
+          |> Map.put(:peers, core_pids)
+
         send(core_pid, {:init, init})
+        # Start mining immediately after initialization
+        send(core_pid, :start_mining)
 
         client =
           Client.start_link(core_pid, config.keys[Peer.node_id()], config.addresses,
@@ -22,11 +37,18 @@ defmodule Blockchain.Driver do
     end
   end
 
-  defp collect(master, core_pid, clients) do
+  defp collect(master, core_pid, client) do
     receive do
       {:stop, ^master} ->
-        Client.stop(clients)
+        Client.stop(client)
+
+        # Stop mining bf requesting final state
+        send(core_pid, :stop_mining)
+
         result = final_state(core_pid)
+
+        print_final(result)
+
         Peer.finish(master, core_pid, result)
     end
   end
