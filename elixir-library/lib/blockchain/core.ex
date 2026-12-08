@@ -37,10 +37,10 @@ defmodule Blockchain.Core do
           miner_id: Map.get(config, :miner_id, node_id),
           names: Map.new(Enum.with_index(config.peers,1), fn {pid, i} -> {pid , "node-#{i}"} end),
           attacker_keys: config[:attacker_keys],
-          attack_period: Map.get(config,:time_attack,500)
+          time_attack: Map.get(config,:time_attack,500)
 
         }
-        if byzantine? , do: Process.send_after(self(),:byzantine_tick,config.time_attack)
+        if byzantine? , do: Process.send_after(self(),:byzantine_tick,state.time_attack)
 
         schedule_anti_entropy(state)
         loop(state)

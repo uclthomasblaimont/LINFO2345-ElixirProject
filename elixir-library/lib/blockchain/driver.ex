@@ -33,7 +33,7 @@ defmodule Blockchain.Driver do
           |> Map.put(:peers, core_pids)
 
 
-        init = if byzantine?, do: Map.put(init, :attackers_keys , config.keys[me]), else: init
+        init = if byzantine?, do: Map.put(init, :attacker_keys , config.keys[me]), else: init
 
         send(core_pid, {:init, init})
         # Start mining immediately after initialization
@@ -52,7 +52,7 @@ defmodule Blockchain.Driver do
   defp collect(master, core_pid, client) do
     receive do
       {:stop, ^master} ->
-        Client.stop(client)
+        if client, do: Client.stop(client)
 
         # Stop mining bf requesting final state
         send(core_pid, :stop_mining)
