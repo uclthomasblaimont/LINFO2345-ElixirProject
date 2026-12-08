@@ -29,8 +29,8 @@ defmodule Blockchain.Mempool do
 
   # Add a transaction only if : valid AND not already present
   def add(pool, state, tx) do
-    # Une transaction déjà appliquée ds la chain -> rejetée à cause de son nonce
-    with :ok <- WorldState.validate_tx(state, tx) do
+    # if tx is valid against the current state AND not already present in the pool -> add it
+    with :ok <- WorldState.validate_pending(state, tx) do
       hash = Transaction.hash(tx)
 
       if contains?(pool, hash) do
@@ -94,7 +94,8 @@ defmodule Blockchain.Mempool do
   # Clean Mempool: rmv transactions that are no longer valid
   def revalidate(pool, state) do
     Enum.reduce(pool, new(), fn {hash, tx}, acc ->
-      case WorldState.validate_tx(state, tx) do
+      # si une tx arrive en avanvce, elle n'est pas supprimée mais elle ne sera pas sélectionnée pour le bloc
+      case WorldState.validate_pending(state, tx) do
         :ok ->
           Map.put(acc, hash, tx)
 

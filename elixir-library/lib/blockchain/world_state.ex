@@ -27,8 +27,8 @@ defmodule Blockchain.WorldState do
     get_account(state, address).nonce
   end
 
-  # Validate a transaction against the current world state
-  def validate_tx(state, tx) do
+  # Check a transaction against the current state (without modifying it)
+  def validate_pending(state, tx) do
     with :ok <- Transaction.check_format(tx) do
       # Get the sender
       sender_address = Transaction.address(tx.from)
@@ -50,6 +50,20 @@ defmodule Blockchain.WorldState do
         # if all checks passed -> rtn ok
         true ->
           :ok
+      end
+    end
+  end
+
+  # A transaction can only be applied in FIFO order
+  def validate_tx(state, tx) do
+    with :ok <- validate_pending(state, tx) do
+      sender_address = Transaction.address(tx.from)
+      last_nonce = get_nonce(state, sender_address)
+
+      if tx.nonce == last_nonce + 1 do
+        :ok
+      else
+        {:error, :invalid_nonce}
       end
     end
   end
