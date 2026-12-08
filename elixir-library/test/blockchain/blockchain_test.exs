@@ -19,7 +19,7 @@ defmodule Blockchain.BlockchainTest do
     tx1 = Transaction.new(p1_pub, p1_priv, p2, 10, 1)
     tx2 = Transaction.new(p1_pub, p1_priv, p2, 20, 2)
     tx3 = Transaction.new(p2_pub, p2_priv, p1, 5, 1)
-    tx4 = Transaction.new(p2_pub, p2_priv, p1, 10, 2)
+    tx4 = Transaction.new(p2_pub, p2_priv, p1, 10, 1)
     tx5 = Transaction.new(p1_pub, p1_priv, p2, 10, 2)
 
     %{
@@ -60,18 +60,18 @@ defmodule Blockchain.BlockchainTest do
     assert WorldState.get_balance(sigma, chain.p2) == 110
   end
 
+  # Maj pour FIFO
   test "un bloc qui prolonge la tip devient la nouvelle tip", c do
-    b1 = Block.candidate(c.genesis, [c.tx2], 1)
+    b1 = Block.candidate(c.genesis, [c.tx1], 1)
 
-    # ?? :  Ici faudrait pas check avec ^tx plutot ??? prcq on souhaite retrouver une transaction précise nan ?
     assert {:ok, chain, {:new_bB, [], [tx]}} = Chain.add_block(c.chain, b1)
-    assert tx == c.tx2
+
+    assert tx == c.tx1
     assert Chain.height(chain) == 1
     assert Chain.last(chain) == Block.block_hash(b1)
-    assert WorldState.get_balance(Chain.last_state(chain), c.p1) == 80
-    assert WorldState.get_balance(Chain.last_state(chain), c.p1) != 90
-    assert WorldState.get_balance(Chain.last_state(chain), c.p2) == 120
-    assert WorldState.get_balance(Chain.last_state(chain), c.p2) != 110
+
+    assert WorldState.get_balance(Chain.last_state(chain), c.p1) == 90
+    assert WorldState.get_balance(Chain.last_state(chain), c.p2) == 110
   end
 
   test "deux blocs à la suite", c do
@@ -196,5 +196,12 @@ defmodule Blockchain.BlockchainTest do
     assert applied == [c.tx1, c.tx4, c.tx5]
     assert Chain.last(chain) == Block.block_hash(b2)
     assert Chain.height(chain) == 2
+  end
+
+  # FIFO : refuser un bloc non-FIFO
+  test "reject a block that skips a sender nonce", c do
+    block = Block.candidate(c.genesis, [c.tx2], 1)
+
+    assert Chain.add_block(c.chain, block) == {:error, :invalid_nonce}
   end
 end

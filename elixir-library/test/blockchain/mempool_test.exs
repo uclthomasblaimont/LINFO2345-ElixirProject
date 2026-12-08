@@ -181,9 +181,10 @@ defmodule Blockchain.MempoolTest do
     refute Mempool.contains?(pool, Transaction.hash(confirmed_tx))
   end
 
+  # Modif FIFO : transactions concurrentes
   test "do not restore an invalid abandoned transaction", ctx do
     abandoned_tx = create_tx(ctx, 80, 1)
-    confirmed_tx = create_tx(ctx, 90, 2)
+    confirmed_tx = create_tx(ctx, 90, 1)
 
     {:ok, new_state} = WorldState.apply_tx(ctx.state, confirmed_tx)
 
@@ -196,5 +197,38 @@ defmodule Blockchain.MempoolTest do
       )
 
     assert Mempool.size(pool) == 0
+  end
+
+  # FIFO order: réception dans le désordre
+  test "keep out-of-order transactions until missing nonces arrive", ctx do
+    tx1 = create_tx(ctx, 10, 1)
+    tx2 = create_tx(ctx, 20, 2)
+    tx3 = create_tx(ctx, 30, 3)
+
+    {:ok, pool} = Mempool.add(ctx.pool, ctx.state, tx3)
+
+    assert Mempool.size(pool) == 1
+    assert Mempool.select(pool, ctx.state, 10) == []
+
+    {:ok, pool} = Mempool.add(pool, ctx.state, tx2)
+
+    assert Mempool.size(pool) == 2
+    assert Mempool.select(pool, ctx.state, 10) == []
+
+    {:ok, pool} = Mempool.add(pool, ctx.state, tx1)
+
+    assert Mempool.select(pool, ctx.state, 10) == [tx1, tx2, tx3]
+  end
+
+  # FIFO order: attendre malgré un chgmt d'état
+  test "preserve future nonces during mempool revalidation", ctx do
+    tx3 = create_tx(ctx, 30, 3)
+
+    {:ok, pool} = Mempool.add(ctx.pool, ctx.state, tx3)
+
+    pool = Mempool.revalidate(pool, ctx.state)
+
+    assert Mempool.contains?(pool, Transaction.hash(tx3))
+    assert Mempool.select(pool, ctx.state, 10) == []
   end
 end

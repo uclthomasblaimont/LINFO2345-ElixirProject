@@ -100,8 +100,8 @@ defmodule Blockchain.WorldStateTest do
     assert WorldState.apply_tx(state, tx) == {:error, :invalid_nonce}
   end
 
-  # T6 : respect du nonce NON FIFO -> a modif si on fait le bonus !
-  test "accept a nonce greater than the last nonce", ctx do
+  # T6 : respect du FIFO
+  test "reject a nonce gap when applying a transaction", ctx do
     tx =
       Transaction.new(
         ctx.alice_pub,
@@ -111,8 +111,8 @@ defmodule Blockchain.WorldStateTest do
         5
       )
 
-    assert {:ok, state} = WorldState.apply_tx(ctx.state, tx)
-    assert WorldState.get_nonce(state, ctx.alice) == 5
+    assert WorldState.validate_pending(ctx.state, tx) == :ok
+    assert WorldState.apply_tx(ctx.state, tx) == {:error, :invalid_nonce}
   end
 
   # T7: conservation des tokens lors d'un auto-transfert

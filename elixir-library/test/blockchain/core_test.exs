@@ -177,7 +177,7 @@ defmodule Blockchain.CoreTest do
 
   test "restore transactions that become valid after a fork", ctx do
     tx1 = create_tx(ctx, 20, 1)
-    tx2 = create_tx(ctx, 30, 2)
+    tx2 = create_tx(ctx, 30, 1)
 
     send(ctx.core, {:submit_transaction, tx1})
     send(ctx.core, {:submit_transaction, tx2})
@@ -190,6 +190,9 @@ defmodule Blockchain.CoreTest do
     state = get_state(ctx.core)
 
     assert Mempool.size(state.mempool) == 0
+    # The deferred transactions are stored for later revalidation (FIFO)
+    assert map_size(state.deferred_txs) == 1
+    assert Map.has_key?(state.deferred_txs, Transaction.hash(tx1))
 
     # A competing branch has the same height.
     b1_alt = Block.candidate(Block.genesis(), [], 2)
@@ -214,5 +217,37 @@ defmodule Blockchain.CoreTest do
     assert Mempool.contains?(state.mempool, Transaction.hash(tx2))
 
     assert Mempool.size(state.mempool) == 2
+    assert map_size(state.deferred_txs) == 0
+
+    # Only ONE of the conflicting transactions can be mined : FIFO
+    selected = Mempool.select(state.mempool, ctx.genesis, 10)
+
+    assert length(selected) == 1
+    assert hd(selected) in [tx1, tx2]
+  end
+
+  # FIFO : accepter les transactions reçues par gossip dans le désordre, mais ne pas les sélectionner
+  # pour le bloc tant que la transaction précédente n'est pas présente (FIFO marche pas uniqmt avec WorldState)
+  test "accept and retain out-of-order gossip transactions", ctx do
+    tx1 = create_tx(ctx, 20, 1)
+    tx2 = create_tx(ctx, 30, 2)
+
+    send(ctx.core, {:gossip_item, self(), tx2, 0})
+
+    state = get_state(ctx.core)
+
+    assert Mempool.contains?(state.mempool, Transaction.hash(tx2))
+    assert Gossip.known?(state.gossip, Transaction.hash(tx2))
+
+    world_state = BlockTree.last_state(state.tree)
+
+    assert Mempool.select(state.mempool, world_state, 10) == []
+
+    send(ctx.core, {:gossip_item, self(), tx1, 0})
+
+    state = get_state(ctx.core)
+
+    assert Mempool.select(state.mempool, world_state, 10) ==
+             [tx1, tx2]
   end
 end
