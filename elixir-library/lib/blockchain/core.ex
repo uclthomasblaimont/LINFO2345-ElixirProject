@@ -11,6 +11,7 @@ defmodule Blockchain.Core do
   alias Blockchain.Logging
   alias Blockchain.WorldState
   alias ElixirLibrary.DistributionEmulator
+  alias Blockchain.Chain
 
   # Initialize the core with the configuration sent by the Driver
   def core_loop do
@@ -37,10 +38,23 @@ defmodule Blockchain.Core do
           miner_id: Map.get(config, :miner_id, node_id),
           names: Map.new(Enum.with_index(config.peers,1), fn {pid, i} -> {pid , "node-#{i}"} end),
           attacker_keys: config[:attacker_keys],
-          time_attack: Map.get(config,:time_attack,500)
+          time_attack: Map.get(config,:time_attack,500),
+          attack_mode: Map.get(config, :attack_mode, :basic),
+          attack_depth: Map.get(config, :attack_depth , 2),
+          max_lag: Map.get(config, :max_lag , 4), #for give up fonction,
+          fork: nil
 
         }
-        if byzantine? , do: Process.send_after(self(),:byzantine_tick,state.time_attack)
+        cond do
+          byzantine? and state.attack_mode == :fork ->
+            Process.send_after(self(), :fork_start, Map.get(config, :attack_start, 1000))
+
+          byzantine? ->
+            Process.send_after(self(), :byzantine_tick, state.time_attack)
+
+          true ->
+            :ok
+        end
 
         schedule_anti_entropy(state)
         loop(state)
@@ -74,7 +88,7 @@ defmodule Blockchain.Core do
       {:gossip_item, sender, %Block{} = block, htl}
       when is_integer(htl) and htl >= 0 ->
         state = handle_block(state, block, {:remote, sender, htl})
-        loop(state)
+        loop(fork_check(state,block))
 
       # ---- ANTI-ENTROPY ---- #
 
@@ -122,6 +136,27 @@ defmodule Blockchain.Core do
         Process.send_after(self(), :byzantine_tick, state.time_attack)
         loop(state)
 
+
+      # --- BYZANTINE BOOSTED --- #
+
+      :fork_start ->
+        {pub,priv} = state.attacker_keys
+        me_addr = Transaction.address(pub)
+        tip_state = Chain.last_state(state.tree)
+        victim = tip_state |> Map.keys() |> List.delete(me_addr) |> Enum.random() # get a random victim
+        nonce = WorldState.get_nonce(tip_state,me_addr) + 1
+        {t1,t2} = Byzantine.fork_txs(pub,priv,victim,me_addr,nonce)
+        fork_point = Chain.last_block(state.tree)
+
+        Logging.event_message("attack: fork at block #{fork_point.height} , with paying victim with tx #{Logging.short(Transaction.hash(t1))}, keeps tx #{Logging.short(Transaction.hash(t2))} private ")
+        fork = %{status: :mining, t1: Transaction.hash(t1), t2: t2, t1_h: nil,
+                 private: [], tip: fork_point, public_h: fork_point.height}
+
+        state = handle_transaction(%{state | fork: fork}, t1, :local)
+        loop(restart_mining(state))
+
+
+
       # ---- MINING ---- #
 
       # Start mining during the work phase.
@@ -143,7 +178,16 @@ defmodule Blockchain.Core do
         case state.mining_job do
           {_pid, ^ref} ->
             state = %{state | mining_job: nil}
-            state = handle_block(state, block, :local)
+            state =
+              case state.fork do # the attackers keep the block secret
+                %{status: :mining} = f -> Logging.event_message("attack: mined private block #{block.height}")
+                  fork_check(%{state | fork: %{f | private: f.private ++ [block], tip: block}}, nil)
+
+
+
+
+            _ ->handle_block(state, block, :local)
+          end
 
             # Restart if handle_block did not already start a new job.
             state =
@@ -306,6 +350,37 @@ defmodule Blockchain.Core do
     end
   end
 
+    # ===== BYZANTINE ENHANCED: 51 % ATTACK ===== #
+  # Track the public chain, then publish the private chain or give up.
+  defp fork_check(%{fork: %{status: :mining} = f} = state, block) do
+    f = track_public(f, block)
+    h = f.tip.height
+
+    cond do
+      Byzantine.publish?(h, f.public_h, f.t1_h, state.attack_depth) ->
+        Logging.event_message("attack: publish #{length(f.private)} private blocks (private h=#{h}, public h=#{f.public_h})")
+        # broadcast the private blocks in order, as if just mined
+        Enum.reduce(f.private, %{state | fork: %{f | status: :published}}, fn b, acc -> handle_block(acc, b, :local) end)
+
+      Byzantine.give_up?(h, f.public_h, state.max_lag) ->
+        Logging.event_message("attack: gave up (private h=#{h}, public h=#{f.public_h})")
+        restart_mining(%{state | fork: %{f | status: :failed}})
+
+      true ->
+        %{state | fork: f}
+    end
+  end
+
+  defp fork_check(state, _block), do: state
+
+  # Highest public block seen, and height of the first public block holding T1
+  defp track_public(f, %Block{} = b) do
+    t1_here = Enum.any?(b.txs, &(Transaction.hash(&1) == f.t1))
+    %{f | public_h: max(f.public_h, b.height), t1_h: f.t1_h || if(t1_here, do: b.height)}
+  end
+
+  defp track_public(f, nil), do: f
+
   # ===== MINING ===== #
   # Cancel the current mining job
   defp cancel_mining(%{mining_job: nil} = state) do
@@ -323,19 +398,26 @@ defmodule Blockchain.Core do
     state
   end
 
+  defp restart_mining(%{fork: %{status: :mining, tip: tip, job_tip: job_tip}, mining_job: job} = state)
+       when job != nil and tip == job_tip do
+    state
+  end
+
   # Start mining on the current main-chain tip
   defp restart_mining(state) do
     state = cancel_mining(state)
 
-    parent = BlockTree.last_block(state.tree)
-    world_state = BlockTree.last_state(state.tree)
+    {parent, transactions} =
+      case state.fork do
+        # attacker: mine on the private tip; the first private block holds T2
+        %{status: :mining, tip: tip, private: private, t2: t2} ->
+          {tip, if(private == [], do: [t2], else: [])}
 
-    transactions =
-      Mempool.select(
-        state.mempool,
-        world_state,
-        state.tree.max_size
-      )
+        _ ->
+          world_state = BlockTree.last_state(state.tree)
+          {BlockTree.last_block(state.tree),
+           Mempool.select(state.mempool, world_state, state.tree.max_size)}
+      end
 
     candidate =
       Block.candidate(
@@ -352,7 +434,13 @@ defmodule Blockchain.Core do
         state.mining_delay
       )
 
-    %{state | mining_job: job}
+    state = %{state | mining_job: job}
+
+    case state.fork do
+      %{status: :mining} = f -> %{state | fork: Map.put(f, :job_tip, f.tip)}
+      _ -> state
+    end
+
   end
 
   # ===== NETWORK COMM ===== #

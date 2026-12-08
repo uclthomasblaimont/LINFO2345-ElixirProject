@@ -28,12 +28,16 @@ defmodule Blockchain.Driver do
             :htl_init,
             :ae_interval,
             :mining_delay,
-            :time_attack
+            :time_attack,
+            :attack_mode,
+            :attack_depth,
+            :attack_start,
+            :max_lag
           ])
           |> Map.put(:peers, core_pids)
 
 
-        init = if byzantine?, do: Map.put(init, :attacker_keys , config.keys[me]), else: init
+        init = if byzantine?, do: init |>  Map.put(:attacker_keys, config.keys[me]) |> Map.put(:mining_delay , Map.get(config, :attacker_delay, init.mining_delay)), else: init
 
         send(core_pid, {:init, init})
         # Start mining immediately after initialization
