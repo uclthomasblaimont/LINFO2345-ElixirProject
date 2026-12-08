@@ -15,10 +15,10 @@ defmodule Experiments do
   # EXP1 : Inclusion et throughput, EXP2 : Fork rate, EXP3 : Gossip, EXP4 : Crashs et pertes
   experiments = %{
     "exp1" =>
-      for(n <- [5, 10, 20], do: %{nodes: n}) ++
-        for(b <- [2, 50], do: %{max_size: b}) ++
-        for(d <- [6, 10], do: %{difficulty: d}),
-    "exp2" => for(d <- [6, 8, 10], s <- [10, 100, 500, 1000], do: %{difficulty: d, space: s}),
+      for(n <- [5, 10, 20, 50], do: %{nodes: n}) ++
+        for(b <- [2, 25, 50], do: %{max_size: b}) ++
+        for(d <- [6, 8, 10, 12], do: %{difficulty: d}),
+    "exp2" => for(d <- [6, 8, 10, 12], s <- [10, 100, 500, 1000], do: %{difficulty: d, space: s}),
     "exp3" => for(k <- [1, 2, 3, 4], loss <- [0, 10, 30, 50], do: %{fanout: k, loss: loss}),
     "exp4" => for(c <- [0, 1, 2], loss <- [0, 20, 40], do: %{crashes: c, loss: loss}),
     "exp5" =>
