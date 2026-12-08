@@ -15,9 +15,9 @@ defmodule Experiments do
   # EXP1 : Inclusion et throughput, EXP2 : Fork rate, EXP3 : Gossip, EXP4 : Crashs et pertes
   experiments = %{
     "exp1" =>
-      for(n <- [5, 10, 20, 50], do: %{nodes: n}) ++
+      for(n <- [3, 5, 7, 10], do: %{nodes: n}) ++
         for(b <- [2, 25, 50], do: %{max_size: b}) ++
-        for(d <- [6, 8, 10, 12], do: %{difficulty: d}),
+        for(d <- [6, 10, 12], do: %{difficulty: d}),
     "exp2" => for(d <- [6, 8, 10, 12], s <- [10, 100, 500, 1000], do: %{difficulty: d, space: s}),
     "exp3" => for(k <- [1, 2, 3, 4], loss <- [0, 10, 30, 50], do: %{fanout: k, loss: loss}),
     "exp4" => for(c <- [0, 1, 2], loss <- [0, 20, 40], do: %{crashes: c, loss: loss}),
@@ -61,6 +61,7 @@ defmodule Experiments do
 
     Process.group_leader(self(), console)
     {_, log} = StringIO.contents(io)
+    StringIO.close(io)
     log = String.replace(log, ~r/\e\[[0-9;]*m/, "")
 
     File.write!(
@@ -74,6 +75,10 @@ defmodule Experiments do
 
     if nodes == [] do
       raise "No valid final blockchain state"
+    end
+
+    if length(nodes) != p.nodes - crashed do
+      raise "Incomplete final states: #{length(nodes)}/#{p.nodes - crashed}"
     end
 
     # Select the longest chain, with a deterministic tie-break
@@ -261,7 +266,8 @@ defmodule Experiments do
         |> Enum.sum(),
       htl: p.htl,
       ae_period: p.ae_period,
-      duplicates_per_tx: avg.(Enum.map(gossip_stats, & &1.duplicates))
+      duplicates_per_tx: avg.(Enum.map(gossip_stats, & &1.duplicates)),
+      running_time: p.running_time
     ]
 
     unless File.exists?(csv), do: File.write!(csv, Enum.map_join(row, ",", &elem(&1, 0)) <> "\n")
