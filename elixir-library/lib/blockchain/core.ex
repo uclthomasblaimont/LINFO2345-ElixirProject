@@ -26,6 +26,10 @@ defmodule Blockchain.Core do
           mempool: Mempool.new(),
           # keep deferred transactions that cannot be applied yet
           deferred_txs: %{},
+          confirmed_txs:
+            BlockTree.main_blocks(state.tree)
+            |> Enum.map(fn block -> length(block.txs) end)
+            |> Enum.sum(),
           gossip: Gossip.new(config.peers, self(), config.fanout, config.htl_init),
           ae_interval: config.ae_interval,
           # Pour le mining
@@ -33,7 +37,7 @@ defmodule Blockchain.Core do
           mining_enabled: false,
           mining_delay: Map.get(config, :mining_delay, 5),
           miner_id: Map.get(config, :miner_id, node_id),
-          names: Map.new(Enum.with_index(config.peers,1), fn {pid, i} -> {pid , "node-#{i}"} end)
+          names: Map.new(Enum.with_index(config.peers, 1), fn {pid, i} -> {pid, "node-#{i}"} end)
         }
 
         schedule_anti_entropy(state)
@@ -171,11 +175,14 @@ defmodule Blockchain.Core do
           {:remote, sender, htl} ->
             Gossip.accept(state.gossip, hash, tx, sender, htl)
         end
-        case origin do
-          :local -> Logging.event_message("created tx #{Logging.short(hash)}")
-          {:remote , sender, _htl} -> Logging.event_message("received tx #{Logging.short(hash)} from #{state.names[sender]}")
 
-        end
+      case origin do
+        :local ->
+          Logging.event_message("created tx #{Logging.short(hash)}")
+
+        {:remote, sender, _htl} ->
+          Logging.event_message("received tx #{Logging.short(hash)} from #{state.names[sender]}")
+      end
 
       send_messages(messages)
 
@@ -190,24 +197,35 @@ defmodule Blockchain.Core do
   # Validate, store and disseminate a block.
   defp handle_block(state, block, origin) do
     old_tip = Blockchain.Chain.last(state.tree)
+
     case BlockTree.add_block(state.tree, block) do
       {:ok, tree, result} ->
         hash = Block.block_hash(block)
-        from = fn {:remote , sender , _ } -> state.names[sender] end # get the name of the sender
+        # get the name of the sender
+        from = fn {:remote, sender, _} -> state.names[sender] end
 
         case {origin, result} do
-          {:local , _} ->
+          {:local, _} ->
             txs = block.txs |> Enum.map(&Logging.short(Transaction.hash(&1))) |> Enum.join(" ")
-            Logging.event_message("mined block #{block.height} (hash #{Logging.short(hash)}..., #{length(block.txs)} txs: #{txs})")
 
-          {_, {:new_bB, _ , _}} when block.parent == old_tip ->
-            Logging.event_message("received block #{block.height} from #{from.(origin)} , new tip " )
+            Logging.event_message(
+              "mined block #{block.height} (hash #{Logging.short(hash)}..., #{length(block.txs)} txs: #{txs})"
+            )
 
-          {_, {:new_bB , rolled_back ,_}} -> Logging.event_message("received block #{block.height} from #{from.(origin)} , switch to new tip (#{length(rolled_back)} txs rolled back)")
+          {_, {:new_bB, _, _}} when block.parent == old_tip ->
+            Logging.event_message(
+              "received block #{block.height} from #{from.(origin)} , new tip "
+            )
 
-          {_, :side_branch} -> Logging.event_message("Received block #{block.height} from #{from.(origin)}, side branch")
+          {_, {:new_bB, rolled_back, _}} ->
+            Logging.event_message(
+              "received block #{block.height} from #{from.(origin)} , switch to new tip (#{length(rolled_back)} txs rolled back)"
+            )
 
-
+          {_, :side_branch} ->
+            Logging.event_message(
+              "Received block #{block.height} from #{from.(origin)}, side branch"
+            )
         end
 
         {gossip, messages} =
