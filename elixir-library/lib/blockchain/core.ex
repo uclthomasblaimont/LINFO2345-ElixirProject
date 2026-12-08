@@ -136,13 +136,21 @@ defmodule Blockchain.Core do
 
       # Return the final blockchain state to the Driver
       {:get_final, caller} ->
+        # Get the main chain blocks in order from last to genesis
+        main_blocks = BlockTree.main_blocks(state.tree)
+
         result = %{
           height: BlockTree.height(state.tree),
           tip: BlockTree.last(state.tree),
           balances: BlockTree.last_state(state.tree),
           pending_txs: Mempool.size(state.mempool),
           deferred_txs: map_size(state.deferred_txs),
-          known_blocks: map_size(state.tree.chain) - 1
+          known_blocks: map_size(state.tree.chain) - 1,
+          main_block_hashes: Enum.map(main_blocks, &Block.block_hash/1),
+          confirmed_tx_hashes:
+            main_blocks
+            |> Enum.flat_map(fn block -> block.txs end)
+            |> Enum.map(&Transaction.hash/1)
         }
 
         send(caller, {:final, result})
@@ -206,10 +214,11 @@ defmodule Blockchain.Core do
 
         case {origin, result} do
           {:local, _} ->
-            txs = block.txs |> Enum.map(&Logging.short(Transaction.hash(&1))) |> Enum.join(" ")
+            txs = block.txs |> Enum.map(&Logging.full(Transaction.hash(&1))) |> Enum.join(" ")
 
             Logging.event_message(
-              "mined block #{block.height} (hash #{Logging.short(hash)}..., #{length(block.txs)} txs: #{txs})"
+              "mined block #{block.height} " <>
+                "(hash #{Logging.full(hash)}, #{length(block.txs)} txs: #{txs})"
             )
 
           {_, {:new_bB, _, _}} when block.parent == old_tip ->
