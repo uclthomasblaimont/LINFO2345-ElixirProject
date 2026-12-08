@@ -186,10 +186,10 @@ defmodule Blockchain.Core do
 
       case origin do
         :local ->
-          Logging.event_message("created tx #{Logging.short(hash)}")
+          Logging.event_message("created tx #{Logging.full(hash)}")
 
         {:remote, sender, _htl} ->
-          Logging.event_message("received tx #{Logging.short(hash)} from #{state.names[sender]}")
+          Logging.event_message("received tx #{Logging.full(hash)} from #{state.names[sender]}")
       end
 
       send_messages(messages)
