@@ -26,10 +26,6 @@ defmodule Blockchain.Core do
           mempool: Mempool.new(),
           # keep deferred transactions that cannot be applied yet
           deferred_txs: %{},
-          confirmed_txs:
-            BlockTree.main_blocks(state.tree)
-            |> Enum.map(fn block -> length(block.txs) end)
-            |> Enum.sum(),
           gossip: Gossip.new(config.peers, self(), config.fanout, config.htl_init),
           ae_interval: config.ae_interval,
           # Pour le mining
@@ -143,7 +139,6 @@ defmodule Blockchain.Core do
 
       # Return the final blockchain state to the Driver
       {:get_final, caller} ->
-        # Get the main chain blocks in order from last to genesis
         main_blocks = BlockTree.main_blocks(state.tree)
 
         result = %{
@@ -153,6 +148,10 @@ defmodule Blockchain.Core do
           pending_txs: Mempool.size(state.mempool),
           deferred_txs: map_size(state.deferred_txs),
           known_blocks: map_size(state.tree.chain) - 1,
+          confirmed_txs:
+            main_blocks
+            |> Enum.map(fn block -> length(block.txs) end)
+            |> Enum.sum(),
           main_block_hashes: Enum.map(main_blocks, &Block.block_hash/1),
           confirmed_tx_hashes:
             main_blocks
@@ -161,7 +160,6 @@ defmodule Blockchain.Core do
         }
 
         send(caller, {:final, result})
-
         loop(state)
 
       # ---- OTHERWISE ---- #

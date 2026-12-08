@@ -1,6 +1,14 @@
 #!/bin/bash
 
+set -e
 
+cd "$(dirname "$0")"
 
-
-mix run examples/blockchain/experiments.exs $1
+case "${1:-}" in exp1|exp2|exp3|exp4)
+    mix run examples/blockchain/experiments.exs "$1"
+    ;;
+  *)
+    echo "Usage: $0 exp1|exp2|exp3|exp4"
+    exit 1
+    ;;
+esac

@@ -10,16 +10,15 @@ defmodule Experiments do
     running_time: 10_000
   }
 
+  # EXP1 : Inclusion et throughput, EXP2 : Fork rate, EXP3 : Gossip, EXP4 : Crashs et pertes
   experiments = %{
     "exp1" =>
       for(n <- [5, 10, 20], do: %{nodes: n}) ++
-        for(b <- [2, 50], do: %{max_size: b}) ++ for(d <- [6, 10], do: %{difficulty: d}),
+        for(b <- [2, 50], do: %{max_size: b}) ++
+        for(d <- [6, 10], do: %{difficulty: d}),
     "exp2" => for(d <- [6, 8, 10], s <- [10, 100, 500, 1000], do: %{difficulty: d, space: s}),
-    "exp3" =>
-      for(fanout <- [1, 2, 3, 4], do: %{fanout: fanout}) ++
-        for(loss <- [0, 10, 30, 50], do: %{loss: loss}),
-    "exp4" =>
-      for(c <- [0, 1, 2], do: %{crashes: c}) ++ for(loss <- [0, 20, 40], do: %{loss: loss})
+    "exp3" => for(k <- [1, 2, 3, 4], loss <- [0, 10, 30, 50], do: %{fanout: k, loss: loss}),
+    "exp4" => for(c <- [0, 1, 2], loss <- [0, 20, 40], do: %{crashes: c, loss: loss})
   }
 
   [name] = System.argv()
@@ -62,40 +61,163 @@ defmodule Experiments do
     )
 
     # final state: node with the longest chain
-    ref = results |> Map.values() |> Enum.max_by(& &1.height)
-    # the core already excludes genesis
-    mined = ref.known_blocks
+    # Keep only nodes that successfully reported their final state
+    nodes = results |> Map.values() |> Enum.filter(&is_map/1)
+
+    if nodes == [] do
+      raise "No valid final blockchain state"
+    end
+
+    # Select the longest chain, with a deterministic tie-break
+    ref = Enum.max_by(nodes, fn node -> {node.height, node.tip} end)
+
+    main_hashes =
+      ref.main_block_hashes
+      |> Enum.map(&Blockchain.Logging.full/1)
+      |> MapSet.new()
+
     chain_txs = ref.confirmed_txs
 
-    # log events: [t ms] node-i: message (txs created in the last 2 s are not measured)
+    # ===== Extriare les évenments des logs ===== #
     events =
-      for [_, t, n, m] <- Regex.scan(~r/\[(\d+) ms\] node-(\d+): (.*)/, log),
-          do: {String.to_integer(t), String.to_integer(n), m}
+      for [_, t, n, m] <-
+            Regex.scan(~r/\[(\d+) ms\] node-(\d+): (.*)/, log) do
+        {String.to_integer(t), String.to_integer(n), m}
+      end
 
+    # Logs from concurrent processes may arrive out of chronological order.
+    events = Enum.sort_by(events, &elem(&1, 0))
+
+    # Transactions accepted by their origin node.
+    # Ignore the last two seconds of transaction creation.
     created =
-      for {t, _, "created tx " <> h} <- events, t < p.running_time - 2_000, into: %{}, do: {h, t}
+      for {t, n, "created tx " <> hash} <- events,
+          t < p.running_time - 2_000,
+          into: %{} do
+        {hash, {n, t}}
+      end
 
+    # All well-formed transaction deliveries, including duplicates.
     received =
-      Enum.group_by(
-        for({t, n, "received tx " <> r} <- events, do: {hd(String.split(r)), n, t}),
-        &elem(&1, 0)
-      )
+      for {t, n, "delivered tx " <> message} <- events do
+        hash = hd(String.split(message))
+        {hash, n, t}
+      end
 
+    received = Enum.group_by(received, &elem(&1, 0))
+
+    # All locally accepted mined blocks.
+    mined_blocks =
+      for {t, _, message} <- events,
+          [_, hash, txs] <- [
+            Regex.run(
+              ~r/^mined block \d+ \(hash ([0-9a-f]{64}), \d+ txs: (.*)\)$/,
+              message
+            )
+          ] do
+        {hash, t, String.split(txs)}
+      end
+
+    # ===== Fork Rate ===== #
+    mined_hashes =
+      mined_blocks
+      |> Enum.map(&elem(&1, 0))
+      |> MapSet.new()
+
+    mined = MapSet.size(mined_hashes)
+
+    # Ensure that the final reference chain matches the mining logs.
+    unless MapSet.subset?(main_hashes, mined_hashes) do
+      raise "Some main-chain blocks are missing from the mining logs"
+    end
+
+    abandoned =
+      mined_hashes
+      |> MapSet.difference(main_hashes)
+      |> MapSet.size()
+
+    fork_rate =
+      if mined == 0 do
+        nil
+      else
+        Float.round(100 * abandoned / mined, 1)
+      end
+
+    # ===== Latence d'inclusion ===== #
+    # Keep only transactions included in the final reference chain.
     mined_at =
-      for {t, _, "mined block" <> r} <- events,
-          [_, hs] <- [Regex.run(~r/txs:(.*)\)/, r)],
-          h <- String.split(hs),
-          reduce: %{},
-          do: (acc -> Map.put_new(acc, h, t))
+      for {hash, t, txs} <- mined_blocks,
+          MapSet.member?(main_hashes, hash),
+          tx_hash <- txs,
+          reduce: %{} do
+        acc -> Map.put_new(acc, tx_hash, t)
+      end
 
-    avg = fn l -> if l == [], do: 0, else: Float.round(Enum.sum(l) / length(l), 1) end
-    inclusion = for {h, t0} <- created, Map.has_key?(mined_at, h), do: mined_at[h] - t0
-    spread = for {h, _t0} <- created, do: Enum.uniq_by(Map.get(received, h, []), &elem(&1, 1))
-    reached = Enum.map(spread, &(100 * min(length(&1) + 1, p.nodes) / p.nodes))
+    inclusion =
+      for {hash, {_origin, t0}} <- created,
+          {:ok, t} <- [Map.fetch(mined_at, hash)] do
+        t - t0
+      end
 
-    spread_ms =
-      for {{_, t0}, rs} <- Enum.zip(created, spread),
-          do: Enum.max([0 | Enum.map(rs, &(elem(&1, 2) - t0))])
+    # ===== Gossip Metrics ===== #
+    # Nodes that successfully reported a final state.
+    survivors =
+      nodes
+      |> Enum.map(fn node ->
+        node.node
+        |> String.replace_prefix("node-", "")
+        |> String.to_integer()
+      end)
+      |> MapSet.new()
+
+    gossip_stats =
+      for {hash, {origin, t0}} <- created do
+        deliveries = Map.get(received, hash, [])
+
+        # Store only the first delivery time for each node.
+        first_seen =
+          Enum.reduce(deliveries, %{origin => t0}, fn
+            {_, node, t}, acc ->
+              Map.put_new(acc, node, t)
+          end)
+
+        reached_nodes =
+          first_seen
+          |> Map.keys()
+          |> MapSet.new()
+
+        coverage =
+          100 * map_size(first_seen) / p.nodes
+
+        survivor_coverage =
+          100 *
+            MapSet.size(MapSet.intersection(reached_nodes, survivors)) /
+            MapSet.size(survivors)
+
+        spread =
+          first_seen
+          |> Map.values()
+          |> Enum.max()
+          |> Kernel.-(t0)
+
+        duplicates =
+          length(deliveries) - (map_size(first_seen) - 1)
+
+        %{
+          coverage: coverage,
+          survivor_coverage: survivor_coverage,
+          spread: spread,
+          duplicates: duplicates
+        }
+      end
+
+    avg = fn values ->
+      if values == [] do
+        nil
+      else
+        Float.round(Enum.sum(values) / length(values), 1)
+      end
+    end
 
     row = [
       seed: seed,
@@ -107,14 +229,28 @@ defmodule Experiments do
       space: p.space,
       crashes: p.crashes,
       crashed: crashed,
+      reported: length(nodes),
       height: ref.height,
       mined: mined,
-      fork_rate: Float.round(100 * (mined - ref.height) / max(mined, 1), 1),
+      abandoned: abandoned,
+      fork_rate: fork_rate,
+      confirmed_txs: chain_txs,
       throughput: Float.round(chain_txs / (p.running_time / 1000), 2),
-      included_pct: Float.round(100 * length(inclusion) / max(map_size(created), 1), 1),
+      created_txs: map_size(created),
+      included_txs: length(inclusion),
+      included_pct:
+        if(map_size(created) == 0,
+          do: nil,
+          else: Float.round(100 * length(inclusion) / map_size(created), 1)
+        ),
       inclusion_ms: avg.(inclusion),
-      reached_pct: avg.(reached),
-      spread_ms: avg.(spread_ms)
+      reached_pct: avg.(Enum.map(gossip_stats, & &1.coverage)),
+      survivor_reached_pct: avg.(Enum.map(gossip_stats, & &1.survivor_coverage)),
+      spread_ms: avg.(Enum.map(gossip_stats, & &1.spread)),
+      duplicate_receptions:
+        gossip_stats
+        |> Enum.map(& &1.duplicates)
+        |> Enum.sum()
     ]
 
     unless File.exists?(csv), do: File.write!(csv, Enum.map_join(row, ",", &elem(&1, 0)) <> "\n")
