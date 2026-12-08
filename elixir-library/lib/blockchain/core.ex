@@ -1,6 +1,7 @@
 defmodule Blockchain.Core do
   # Main blockchain protocol process. coordinates the mempool, block tree and gossip
 
+  alias Blockchain.Byzantine
   alias Blockchain.Transaction
   alias Blockchain.Mempool
   alias Blockchain.Gossip
@@ -8,7 +9,7 @@ defmodule Blockchain.Core do
   alias Blockchain.Block
   alias Blockchain.Mining
   alias Blockchain.Logging
-
+  alias Blockchain.WorldState
   alias ElixirLibrary.DistributionEmulator
 
   # Initialize the core with the configuration sent by the Driver
@@ -18,6 +19,7 @@ defmodule Blockchain.Core do
         # Initialize the protocol's rdm generator
         seed = Application.get_env(:elixir_library, :coordinate_seed, 1)
         node_id = Process.get(:node_id, 0)
+        byzantine? = config[:attacker_keys] != nil
 
         :rand.seed(:exsss, {seed, node_id, 2})
 
@@ -33,8 +35,12 @@ defmodule Blockchain.Core do
           mining_enabled: false,
           mining_delay: Map.get(config, :mining_delay, 5),
           miner_id: Map.get(config, :miner_id, node_id),
-          names: Map.new(Enum.with_index(config.peers,1), fn {pid, i} -> {pid , "node-#{i}"} end)
+          names: Map.new(Enum.with_index(config.peers,1), fn {pid, i} -> {pid , "node-#{i}"} end),
+          attacker_keys: config[:attacker_keys],
+          attack_period: Map.get(config,:time_attack,500)
+
         }
+        if byzantine? , do: Process.send_after(self(),:byzantine_tick,config.time_attack)
 
         schedule_anti_entropy(state)
         loop(state)
@@ -90,6 +96,23 @@ defmodule Blockchain.Core do
       # Return the current state to a local process
       {:get_state, caller} ->
         send(caller, {:core_state, self(), state})
+        loop(state)
+
+
+      # ---- BYZANTINE ---- #
+
+      :byzantine_tick ->
+        {pub_key,priv_key} = state.attacker_keys
+        me_addr = Transaction.address(pub_key)
+        {logs,messages} = Byzantine.attack(%{pub: pub_key, priv: priv_key, me: self(), miner: state.miner_id,
+                  recipients: List.delete(Map.keys(BlockTree.last_state(state.tree)), me_addr),
+                  nonce: WorldState.get_nonce(BlockTree.last_state(state.tree), me_addr) + 1,
+                  parent: BlockTree.last_block(state.tree), target: state.tree.d,
+                  peers: List.delete(Map.keys(state.names), self())})
+
+        Logging.event_message(logs)
+        send_messages(messages)
+        Process.send_after(self(), :byzantine_tick, state.time_attack)
         loop(state)
 
       # ---- MINING ---- #
@@ -181,6 +204,9 @@ defmodule Blockchain.Core do
 
       %{state | mempool: pool, gossip: gossip}
     else
+
+      {:error, reason} when reason in [:invalid_signature, :insufficient_balance] -> with {:remote , sender , _} <-  origin do Logging.event_message("rejected tx #{Logging.short(Transaction.hash(tx))} from #{state.names[sender]} (#{reason})") end
+      state
       _ ->
         state
     end
@@ -233,6 +259,13 @@ defmodule Blockchain.Core do
           end
 
         send_messages(messages)
+
+        state
+
+
+        {:error , reason} when reason not in [:block_already_present, :unknown_parent] -> with {:remote , sender , _} <- origin do
+          Logging.event_message("rejected block #{block.height} from #{state.names[sender]} (#{reason})")
+        end
 
         state
 

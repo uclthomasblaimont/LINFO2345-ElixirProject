@@ -1,15 +1,16 @@
 defmodule Experiments do
 
-
+# default values
 base = %{nodes: 5, max_size: 10, difficulty: 8, fanout: 3, loss: 0, space: 100, crashes: 0, running_time: 10_000}
 
-
+#set the differents experiments according to the statement
+#
 experiments = %{
 
   "exp1" => for(n <- [5,10,20], do: %{nodes: n}) ++ for(b <- [2,50], do: %{max_size: b}) ++ for(d <-[6,10], do: %{difficulty: d}),
   "exp2" => for(d <- [6, 8, 10], s <- [10, 100, 500, 1000], do: %{difficulty: d, space: s}),
-  "exp3" => for(fanout <- [1,2,3,4], do: %{fanout: fanout}) ++ for(loss <- [0,10,30,50], do: %{loss: loss}),
-  "exp4" => for(c <- [0,1,2], do: %{crashes: c}) ++ for(loss <- [0,20,40], do: %{loss: loss})
+  "exp3" => for(fanout <- [1,2,3,4] , loss <- [0,10,30,50], do: %{loss: loss,fanout: fanout}),
+  "exp4" => for(c <- [0,1,2],  loss <- [0,20,40], do: %{loss: loss, crashes: c})
 
 }
 

@@ -15,7 +15,9 @@ defmodule Blockchain.Master do
     ae_period: 500,
     fanout: 3,
     htl: 3,
-    running_time: 10_000
+    running_time: 10_000,
+    byzantine: [],
+    time_attack: 500
   }
 
   def start(number_of_nodes \\ 5, opts \\ [], params \\ %{}) do

@@ -5,12 +5,19 @@ defmodule Blockchain.Driver do
   # Délai max de 2sec pr récup l'état final du core (!! Fauck check avec ExperimentController!!)
   @final_timeout 2000
 
+
   def driver(master, core_pid) do
     send(master, {:started, self()})
+
+
 
     receive do
       {:blockchain_go, core_pids, config} ->
         # Build the initial state to send to the core process
+
+
+        me = Peer.node_id()
+        byzantine? = me in Map.get(config, :byzantine, []) # if not byzantine node then we have honest nodes
         init =
           config
           |> Map.take([
@@ -20,15 +27,20 @@ defmodule Blockchain.Driver do
             :fanout,
             :htl_init,
             :ae_interval,
-            :mining_delay
+            :mining_delay,
+            :time_attack
           ])
           |> Map.put(:peers, core_pids)
+
+
+        init = if byzantine?, do: Map.put(init, :attackers_keys , config.keys[me]), else: init
 
         send(core_pid, {:init, init})
         # Start mining immediately after initialization
         send(core_pid, :start_mining)
 
         client =
+           if byzantine?, do: nil ,else:
           Client.start_link(core_pid, config.keys[Peer.node_id()], config.addresses,
             interval: config.tx_interval
           )
