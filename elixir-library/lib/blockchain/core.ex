@@ -56,8 +56,15 @@ defmodule Blockchain.Core do
       # ---- GOSSIP ---- #
 
       # Transaction received through Gossip
+      # Transaction received through Gossip
       {:gossip_item, sender, %Transaction{} = tx, htl}
       when is_integer(htl) and htl >= 0 ->
+        # Log the received transaction if it is valid
+        if Transaction.check_format(tx) == :ok do
+          hash = Transaction.hash(tx)
+          Logging.event_message("delivered tx #{Logging.full(hash)} from #{state.names[sender]}")
+        end
+
         state = handle_transaction(state, tx, {:remote, sender, htl})
         loop(state)
 
