@@ -1,260 +1,201 @@
-defmodule Experiments do
-  base = %{
-    nodes: 5,
-    max_size: 10,
-    difficulty: 8,
-    fanout: 3,
-    loss: 0,
-    space: 100,
-    crashes: 0,
-    running_time: 10_000
+# Mesures de l'extension byzantine. Résultats : results/<exp>.csv, logs : logs/<exp>/
+#   mix run scripts/byzantine.exs exp5   -> attaques de base (tx forgée, double dépense, bloc PoW invalide)
+#   mix run scripts/byzantine.exs exp6   -> attaque 51 % (fork privé) : quand réussit-elle ?
+defmodule ByzExperiments do
+  @base %{
+    nodes: 5, max_size: 10, difficulty: 7, fanout: 3, running_time: 10_000,
+    hash_delay: 10, byzantine: [], attack_mode: :basic, attacker_delay: 10,
+    attack_depth: 2, time_attack: 500, max_lag: 4
   }
 
-  # EXP1 : Inclusion et throughput, EXP2 : Fork rate, EXP3 : Gossip, EXP4 : Crashs et pertes
-  experiments = %{
-    "exp1" =>
-      for(n <- [5, 10, 20], do: %{nodes: n}) ++
-        for(b <- [2, 50], do: %{max_size: b}) ++
-        for(d <- [6, 10], do: %{difficulty: d}),
-    "exp2" => for(d <- [6, 8, 10], s <- [10, 100, 500, 1000], do: %{difficulty: d, space: s}),
-    "exp3" => for(k <- [1, 2, 3, 4], loss <- [0, 10, 30, 50], do: %{fanout: k, loss: loss}),
-    "exp4" => for(c <- [0, 1, 2], loss <- [0, 20, 40], do: %{crashes: c, loss: loss})
-  }
+  # {seeds, variantes}
+  # exp5 : 0, 1 ou 2 attaquants (le cas [] sert de témoin)
+  def experiment("exp5"), do: {1..3, for(b <- [[], [3], [2, 4]], do: %{byzantine: b})}
 
-  [name] = System.argv()
-  File.mkdir_p!("results")
-  File.mkdir_p!("logs/#{name}")
-  csv = "results/#{name}.csv"
-  File.rm(csv)
+  # exp6 : puissance de l'attaquant (délai par essai, plus petit = plus fort) × confirmations k
+  def experiment("exp6"),
+    do:
+      {1..8,
+       for(a <- [1, 2, 3, 5, 10], k <- [1, 2, 4],
+         do: %{byzantine: [3], attack_mode: :fork, attacker_delay: a, attack_depth: k, time_attack: 2_000}
+       )}
 
-  for seed <- [1, 2, 3], variant <- experiments[name] do
-    p = Map.merge(base, variant)
+  def run(name) do
+    {seeds, variants} = experiment(name)
+    File.mkdir_p!("results")
+    File.mkdir_p!("logs/#{name}")
+    csv = "results/#{name}.csv"
+    File.rm(csv)
 
-    opts = [
-      seed: seed,
-      loss_rate: p.loss,
-      space_size: p.space,
-      crash_count: p.crashes,
-      crash_start: 2000,
-      crash_end: 6000
+    for seed <- seeds, v <- variants do
+      p = Map.merge(@base, v)
+
+      {log, {results, _crashed}} =
+        capture(fn -> Blockchain.Master.start(p.nodes, [seed: seed], Map.delete(p, :nodes)) end)
+
+      File.write!("logs/#{name}/seed#{seed}_#{tag(v)}.log", log)
+      ev = events(log)
+      row = [seed: seed] ++ params(p) ++ common(p, ev, results) ++ specific(name, p, ev)
+
+      unless File.exists?(csv), do: File.write!(csv, Enum.map_join(row, ",", &elem(&1, 0)) <> "\n")
+      File.write!(csv, Enum.map_join(row, ",", &elem(&1, 1)) <> "\n", [:append])
+      IO.puts("#{name} " <> Enum.map_join(row, " ", fn {k, x} -> "#{k}=#{x}" end))
+    end
+  end
+
+  # ===== Métriques communes : les nœuds honnêtes restent-ils corrects ? =====
+  defp common(p, ev, results) do
+    byz = p.byzantine
+    # état final des nœuds honnêtes uniquement
+    finals = for {_, r} <- results, is_map(r), node_id(r.node) not in byz, do: r
+    ref = Enum.max_by(finals, &{&1.height, &1.tip})
+    main = MapSet.new(ref.main_block_hashes, &Blockchain.Logging.full/1)
+
+    # blocs minés par les honnêtes ; ceux hors de la chaîne finale = forks abandonnés
+    mined =
+      for {_, n, "mined block " <> m} <- ev, n not in byz,
+          [_, h] <- [Regex.run(~r/hash ([0-9a-f]{64})/, m)], uniq: true, do: h
+
+    abandoned = Enum.count(mined, &(not MapSet.member?(main, &1)))
+
+    [
+      height: ref.height,
+      same_tip_pct: pct(Enum.count(finals, &(&1.tip == ref.tip)), length(finals)),
+      total_tokens: total(ref.balances),
+      fork_rate: pct(abandoned, length(mined)),
+      throughput: Float.round(ref.confirmed_txs / (p.running_time / 1000), 2)
     ]
+  end
 
-    # run, capturing the output of every node (they inherit this group leader)
+  # ===== exp5 : combien d'objets invalides les honnêtes rejettent, et pourquoi =====
+  defp specific("exp5", p, ev) do
+    # attaques envoyées par les nœuds byzantins, par type
+    attack_freq =
+      for({_, n, m} <- ev, n in p.byzantine, t = attack_type(m), do: t) |> Enum.frequencies()
+
+    # rejets observés chez les nœuds honnêtes, par raison
+    f =
+      for({_, n, m} <- ev, n not in p.byzantine,
+          [_, r] <- [Regex.run(~r/^rejected (?:tx|block) .*\((\w+)/, m)], do: r)
+      |> Enum.frequencies()
+
+    honest = p.nodes - length(p.byzantine)
+    forged = Map.get(attack_freq, :forged_tx, 0)
+    invalid = Map.get(attack_freq, :invalid_block, 0)
+    rej_sig = Map.get(f, "invalid_signature", 0)
+    rej_pow = Map.get(f, "invalid_pow", 0)
+
+    [
+      atk_total: attack_freq |> Map.values() |> Enum.sum(),
+      atk_forged: forged,
+      atk_double: Map.get(attack_freq, :double_spend, 0),
+      atk_invalid_block: invalid,
+      rej_signature: rej_sig,
+      rej_pow: rej_pow,
+      # 100 % = chaque honnête a rejeté chaque attaque de ce type
+      rej_sig_pct: pct(rej_sig, forged * honest),
+      rej_pow_pct: pct(rej_pow, invalid * honest)
+    ]
+  end
+
+  # ===== exp6 : l'attaque réussit-elle, en combien de temps, avec quelle part de minage =====
+  defp specific("exp6", p, ev) do
+    byz = p.byzantine
+    find = fn prefix -> Enum.find(ev, fn {_, n, m} -> n in byz and String.starts_with?(m, prefix) end) end
+    fork = find.("attack: fork")
+    done = find.("attack: publish") || find.("attack: gave up")
+
+    outcome =
+      cond do
+        fork == nil -> "no_fork"
+        done == nil -> "timeout"
+        String.starts_with?(elem(done, 2), "attack: publish") -> "success"
+        true -> "gave_up"
+      end
+
+    t0 = fork && elem(fork, 0)
+    t1 = if done, do: elem(done, 0), else: p.running_time
+    during = fn t -> t0 != nil and t >= t0 and t <= t1 end
+
+    private = Enum.count(ev, fn {t, n, m} -> n in byz and m =~ "mined private block" and during.(t) end)
+
+    honest =
+      Enum.count(ev, fn {t, n, m} ->
+        n not in byz and String.starts_with?(m, "mined block") and during.(t)
+      end)
+
+    # nœuds honnêtes qui ont basculé sur la chaîne de l'attaquant après publication
+    switched =
+      for({t, n, m} <- ev, outcome == "success", n not in byz, t >= t1,
+          m =~ "switch to new tip", uniq: true, do: n)
+      |> length()
+
+    # part théorique : vitesse attaquant / vitesse totale (vitesse = 1 / délai par essai)
+    atk = 1 / p.attacker_delay
+    hon = (p.nodes - length(byz)) / p.hash_delay
+
+    [
+      outcome: outcome,
+      attack_ms: if(outcome in ["success", "gave_up"], do: t1 - t0),
+      private_blocks: private,
+      honest_blocks: honest,
+      theo_share: Float.round(100 * atk / (atk + hon), 1),
+      attacker_share: pct(private, private + honest),
+      switched_nodes: switched
+    ]
+  end
+
+  # ===== Outils =====
+  # capture la sortie de tous les nœuds (ils héritent du group leader)
+  defp capture(fun) do
     {:ok, io} = StringIO.open("")
     console = Process.group_leader()
     Process.group_leader(self(), io)
-
-    {results, crashed} =
-      Blockchain.Master.start(
-        p.nodes,
-        opts,
-        Map.take(p, [:difficulty, :max_size, :fanout, :running_time])
-      )
-
-    Process.group_leader(self(), console)
-    {_, log} = StringIO.contents(io)
-    log = String.replace(log, ~r/\e\[[0-9;]*m/, "")
-
-    File.write!(
-      "logs/#{name}/seed#{seed}_#{Enum.map_join(variant, "_", fn {k, v} -> "#{k}#{v}" end)}.log",
-      log
-    )
-
-    # final state: node with the longest chain
-    # Keep only nodes that successfully reported their final state
-    nodes = results |> Map.values() |> Enum.filter(&is_map/1)
-
-    if nodes == [] do
-      raise "No valid final blockchain state"
-    end
-
-    # Select the longest chain, with a deterministic tie-break
-    ref = Enum.max_by(nodes, fn node -> {node.height, node.tip} end)
-
-    main_hashes =
-      ref.main_block_hashes
-      |> Enum.map(&Blockchain.Logging.full/1)
-      |> MapSet.new()
-
-    chain_txs = ref.confirmed_txs
-
-    # ===== Extriare les évenments des logs ===== #
-    events =
-      for [_, t, n, m] <-
-            Regex.scan(~r/\[(\d+) ms\] node-(\d+): (.*)/, log) do
-        {String.to_integer(t), String.to_integer(n), m}
-      end
-
-    # Logs from concurrent processes may arrive out of chronological order.
-    events = Enum.sort_by(events, &elem(&1, 0))
-
-    # Transactions accepted by their origin node.
-    # Ignore the last two seconds of transaction creation.
-    created =
-      for {t, n, "created tx " <> hash} <- events,
-          t < p.running_time - 2_000,
-          into: %{} do
-        {hash, {n, t}}
-      end
-
-    # All well-formed transaction deliveries, including duplicates.
-    received =
-      for {t, n, "delivered tx " <> message} <- events do
-        hash = hd(String.split(message))
-        {hash, n, t}
-      end
-
-    received = Enum.group_by(received, &elem(&1, 0))
-
-    # All locally accepted mined blocks.
-    mined_blocks =
-      for {t, _, message} <- events,
-          [_, hash, txs] <- [
-            Regex.run(
-              ~r/^mined block \d+ \(hash ([0-9a-f]{64}), \d+ txs: (.*)\)$/,
-              message
-            )
-          ] do
-        {hash, t, String.split(txs)}
-      end
-
-    # ===== Fork Rate ===== #
-    mined_hashes =
-      mined_blocks
-      |> Enum.map(&elem(&1, 0))
-      |> MapSet.new()
-
-    mined = MapSet.size(mined_hashes)
-
-    # Ensure that the final reference chain matches the mining logs.
-    unless MapSet.subset?(main_hashes, mined_hashes) do
-      raise "Some main-chain blocks are missing from the mining logs"
-    end
-
-    abandoned =
-      mined_hashes
-      |> MapSet.difference(main_hashes)
-      |> MapSet.size()
-
-    fork_rate =
-      if mined == 0 do
-        nil
-      else
-        Float.round(100 * abandoned / mined, 1)
-      end
-
-    # ===== Latence d'inclusion ===== #
-    # Keep only transactions included in the final reference chain.
-    mined_at =
-      for {hash, t, txs} <- mined_blocks,
-          MapSet.member?(main_hashes, hash),
-          tx_hash <- txs,
-          reduce: %{} do
-        acc -> Map.put_new(acc, tx_hash, t)
-      end
-
-    inclusion =
-      for {hash, {_origin, t0}} <- created,
-          {:ok, t} <- [Map.fetch(mined_at, hash)] do
-        t - t0
-      end
-
-    # ===== Gossip Metrics ===== #
-    # Nodes that successfully reported a final state.
-    survivors =
-      nodes
-      |> Enum.map(fn node ->
-        node.node
-        |> String.replace_prefix("node-", "")
-        |> String.to_integer()
-      end)
-      |> MapSet.new()
-
-    gossip_stats =
-      for {hash, {origin, t0}} <- created do
-        deliveries = Map.get(received, hash, [])
-
-        # Store only the first delivery time for each node.
-        first_seen =
-          Enum.reduce(deliveries, %{origin => t0}, fn
-            {_, node, t}, acc ->
-              Map.put_new(acc, node, t)
-          end)
-
-        reached_nodes =
-          first_seen
-          |> Map.keys()
-          |> MapSet.new()
-
-        coverage =
-          100 * map_size(first_seen) / p.nodes
-
-        survivor_coverage =
-          100 *
-            MapSet.size(MapSet.intersection(reached_nodes, survivors)) /
-            MapSet.size(survivors)
-
-        spread =
-          first_seen
-          |> Map.values()
-          |> Enum.max()
-          |> Kernel.-(t0)
-
-        duplicates =
-          length(deliveries) - (map_size(first_seen) - 1)
-
-        %{
-          coverage: coverage,
-          survivor_coverage: survivor_coverage,
-          spread: spread,
-          duplicates: duplicates
-        }
-      end
-
-    avg = fn values ->
-      if values == [] do
-        nil
-      else
-        Float.round(Enum.sum(values) / length(values), 1)
-      end
-    end
-
-    row = [
-      seed: seed,
-      nodes: p.nodes,
-      max_size: p.max_size,
-      difficulty: p.difficulty,
-      fanout: p.fanout,
-      loss: p.loss,
-      space: p.space,
-      crashes: p.crashes,
-      crashed: crashed,
-      reported: length(nodes),
-      height: ref.height,
-      mined: mined,
-      abandoned: abandoned,
-      fork_rate: fork_rate,
-      confirmed_txs: chain_txs,
-      throughput: Float.round(chain_txs / (p.running_time / 1000), 2),
-      created_txs: map_size(created),
-      included_txs: length(inclusion),
-      included_pct:
-        if(map_size(created) == 0,
-          do: nil,
-          else: Float.round(100 * length(inclusion) / map_size(created), 1)
-        ),
-      inclusion_ms: avg.(inclusion),
-      reached_pct: avg.(Enum.map(gossip_stats, & &1.coverage)),
-      survivor_reached_pct: avg.(Enum.map(gossip_stats, & &1.survivor_coverage)),
-      spread_ms: avg.(Enum.map(gossip_stats, & &1.spread)),
-      duplicate_receptions:
-        gossip_stats
-        |> Enum.map(& &1.duplicates)
-        |> Enum.sum()
-    ]
-
-    unless File.exists?(csv), do: File.write!(csv, Enum.map_join(row, ",", &elem(&1, 0)) <> "\n")
-    File.write!(csv, Enum.map_join(row, ",", &elem(&1, 1)) <> "\n", [:append])
-    IO.puts("#{name} " <> Enum.map_join(row, " ", fn {k, v} -> "#{k}=#{v}" end))
+    res = try do: fun.(), after: Process.group_leader(self(), console)
+    {_, out} = StringIO.contents(io)
+    {String.replace(out, ~r/\e\[[0-9;]*m/, ""), res}
   end
+
+  # "[t ms] node-n: message" -> {t, n, message}, triés par temps
+  defp events(log) do
+    for([_, t, n, m] <- Regex.scan(~r/\[(\d+) ms\] node-(\d+): (.*)/, log),
+        do: {String.to_integer(t), String.to_integer(n), m})
+    |> Enum.sort_by(&elem(&1, 0))
+  end
+
+  # byzantine écrit comme une liste entre guillemets : "[]", "[3]", "[2, 4]"
+  defp params(p),
+    do: [byzantine: "\"#{inspect(p.byzantine)}\"", attack_mode: p.attack_mode, hash_delay: p.hash_delay,
+         attacker_delay: p.attacker_delay, attack_depth: p.attack_depth]
+
+  defp tag(v), do: Enum.map_join(v, "_", fn {k, x} -> "#{k}#{fmt(x)}" end)
+  defp fmt([]), do: "none"
+  defp fmt(l) when is_list(l), do: Enum.join(l, "+")
+  defp fmt(x), do: x
+
+  defp node_id("node-" <> i), do: String.to_integer(i)
+  defp pct(_, 0), do: nil
+  defp pct(a, b), do: Float.round(100 * a / b, 1)
+
+  # somme des soldes, quel que soit le format (map adresse => compte, liste, entiers)
+  defp total(b) when is_map(b), do: total(Map.to_list(b))
+  defp total(b), do: b |> Enum.map(&amount/1) |> Enum.sum()
+  defp amount({_, x}), do: amount(x)
+  defp amount(%{balance: x}), do: x
+  defp amount(x) when is_integer(x), do: x
+
+  # type d'attaque d'après le texte du log de l'attaquant (nil si ce n'est pas une attaque)
+  defp attack_type(m) do
+    cond do
+      m =~ ~r/forged/i -> :forged_tx
+      m =~ ~r/double/i -> :double_spend
+      m =~ ~r/invalid.?block/i -> :invalid_block
+      true -> nil
+    end
+  end
+end
+
+case System.argv() do
+  [name] when name in ["exp5", "exp6"] -> ByzExperiments.run(name)
+  _ -> IO.puts("usage : mix run scripts/byzantine.exs exp5|exp6")
 end

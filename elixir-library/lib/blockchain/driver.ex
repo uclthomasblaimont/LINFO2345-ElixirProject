@@ -15,9 +15,8 @@ defmodule Blockchain.Driver do
       {:blockchain_go, core_pids, config} ->
         # Build the initial state to send to the core process
 
-
         me = Peer.node_id()
-        byzantine? = me in Map.get(config, :byzantine, []) # if not byzantine node then we have honest nodes
+        byzantine? = me in Map.get(config, :byzantine, []) # if not byzantine node then we have honest nodes else the node is a byzantine "node"
         init =
           config
           |> Map.take([
@@ -28,15 +27,15 @@ defmodule Blockchain.Driver do
             :htl_init,
             :ae_interval,
             :mining_delay,
-            :time_attack,
-            :attack_mode,
-            :attack_depth,
-            :attack_start,
-            :max_lag
+            :time_attack, # the attacker mines honestly before the time_attack. He contributes to the longest chain with the others .
+            :attack_mode, # basic or fork
+            :attack_depth, # number of confirmations before the publication
+            :attack_start, # when the attack starts
+            :max_lag # when the attacker gives up the attack
           ])
           |> Map.put(:peers, core_pids)
 
-
+        # add the pub and priv key for the attacker , the mining delay and the attack delay
         init = if byzantine?, do: init |>  Map.put(:attacker_keys, config.keys[me]) |> Map.put(:mining_delay , Map.get(config, :attacker_delay, init.mining_delay)), else: init
 
         send(core_pid, {:init, init})
@@ -44,7 +43,7 @@ defmodule Blockchain.Driver do
         send(core_pid, :start_mining)
 
         client =
-           if byzantine?, do: nil ,else:
+           if byzantine?, do: nil ,else: # if byzantine , no client gonna be launch because we set a byzantine "node"
           Client.start_link(core_pid, config.keys[Peer.node_id()], config.addresses,
             interval: config.tx_interval
           )

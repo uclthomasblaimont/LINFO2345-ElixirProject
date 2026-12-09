@@ -16,7 +16,7 @@ defmodule Blockchain.Master do
     fanout: 3,
     htl: 3,
     running_time: 10_000,
-    byzantine: [],
+    byzantine: [], # the node byzantine
     time_attack: 500
   }
 
