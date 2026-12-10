@@ -1,6 +1,6 @@
 # LINFO2345 : Elixir Project
 
-Proof-of-Work blockchain implemented in Elixir for the Languages and Algorithms for Distributed Applications course (UCLouvain, 2026–2027).
+> Proof-of-Work blockchain implemented in Elixir for the Languages and Algorithms for Distributed Applications course
 
 ## Group members
 
@@ -15,8 +15,8 @@ The extensions are implemented on separate Git branches to keep the mandatory ve
 
 | Extension | Implementation | Branch |
 | --- | --- | --- |
-| Gossip tuning and evaluation (★) | Configurable fanout, HTL and anti-entropy period; experiments measuring transaction coverage, spread latency and duplicate receptions. | [feature/gossip-tuning](https://github.com/uclthomasblaimont/LINFO2345-ElixirProject/tree/feature/gossip-tuning) |
-| FIFO transactions (★) | Future nonces wait in the mempool; transactions can only be applied when their nonce is exactly the next one for their sender. | [feature/FIFO](https://github.com/uclthomasblaimont/LINFO2345-ElixirProject/tree/feature/FIFO) |
+| Gossip tuning and evaluation (★) | Configurable fanout, HTL and anti-entropy period. Experiments measuring transaction coverage, spread latency and duplicate receptions. | [feature/gossip-tuning](https://github.com/uclthomasblaimont/LINFO2345-ElixirProject/tree/feature/gossip-tuning) |
+| FIFO transactions (★) | Future nonces wait in the mempool. Transactions can only be applied when their nonce is exactly the next one for their sender. | [feature/FIFO](https://github.com/uclthomasblaimont/LINFO2345-ElixirProject/tree/feature/FIFO) |
 | Byzantine node emulation (★★★, including enhanced variant) | Forged transactions, conflicting spends, invalid PoW blocks and a private-chain attack to study chain rewriting. | [feature/byzantine](https://github.com/uclthomasblaimont/LINFO2345-ElixirProject/tree/feature/byzantine) |
 
 Repository: [LINFO2345-ElixirProject](https://github.com/uclthomasblaimont/LINFO2345-ElixirProject).
@@ -30,9 +30,9 @@ LINFO2345-ElixirProject/
 ├── README.md                         # Project description
 ├── HOW_TO.md                         # Running and testing guide
 ├── report.pdf                        # Project report
-├── ElixirNousApprendLaVie.png          # Repository illustration
-└── elixir-library/                    # Mix project
-    ├── mix.exs, mix.lock               # Project and dependencies
+├── ElixirNousApprendLaVie.png        # Repository illustration
+└── elixir-library/                   # Mix project
+    ├── mix.exs, mix.lock             # Project and dependencies
     ├── lib/
     │   ├── blockchain/                # Blockchain implementation
     │   └── elixir_library/            # Provided course library
@@ -42,12 +42,12 @@ LINFO2345-ElixirProject/
     ├── examples/
     │   ├── blockchain/                # Simulation and experiment entry points
     │   └── ring/                      # Provided library example
-    ├── run_exp.sh, run_all.sh          # Experiment scripts
+    ├── run_exp.sh, run_all.sh         # Experiment scripts
     ├── results/                      # CSV measurements, plotting script and figures
     └── logs/                         # Raw logs produced by experiments
 ```
 
-The library's original `README.md`, `DESIGN.md` and `CLAUDE_*.md` are retained in `elixir-library/`. The `Core.png` and `architecture.drawio.pdf` files illustrate the architecture. `results_backup/` contains older measurements, not the current campaign.
+The library's original `README.md`, `DESIGN.md` and `CLAUDE_*.md` are retained in `elixir-library/`. 
 
 The main implementation files under `elixir-library/lib/blockchain/` are:
 
@@ -65,8 +65,9 @@ The main implementation files under `elixir-library/lib/blockchain/` are:
 
 ## Generative AI
 
-We used ChatGPT (OpenAI) as a development assistant to discuss implementation choices, generate and review code and tests, diagnose errors, improve experiment scripts, analyse CSV results, and assist with figures and English documentation/report writing. We used its suggestions alongside the course material and reviewed and tested the implementation ourselves.
+We used Claude and ChatGPT during the project. We designed the entire architecture ourselves and directly referred to the course materials for the pseudocode and theoretical concepts. However, we asked AI to explain some concepts and translate the pseudocode from certain lecture slides into Elixir. We also consulted websites to better understand Elixir syntax and language-specific features. We used AI to help write some complex tests, diagnose errors, fix bugs, and review our implementations to identify potential mistakes. For the report, we also used AI to generate figures based on our CSV data and create TikZ diagrams.
+
 
 ## Limitations
 
-Large simulations may overload the local execution environment and cause final-state collection timeouts. Runs with missing final states from surviving nodes should not be treated as complete measurements. The gossip evaluation measures transaction deliveries rather than total network traffic. The enhanced Byzantine experiment records private-fork publication as success; this does not alone establish adoption by every honest node.
+Large simulations may overload the local execution environment and cause final-state collection timeouts (example: for 20,50 nodes). Runs with missing final states from surviving nodes shouldn't be treated as complete measurements. The gossip evaluation measures transaction deliveries rather than total network traffic. The enhanced Byzantine experiment records private-fork publication as success but this doesn't alone establish adoption by every honest node.
