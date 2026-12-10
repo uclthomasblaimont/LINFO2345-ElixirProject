@@ -75,7 +75,7 @@ for j, (p, label) in enumerate(params):
 axes[0, 0].set_ylabel("Throughput (tx/s)")
 axes[1, 0].set_ylabel("Inclusion time (s)")
 fig.suptitle("Exp. 1: throughput and inclusion time", x=0.01, ha="left")
-save(fig, "exp1_inclusion_throughput.png", e1.seed.nunique())
+save(fig, "exp1_inclusion_throughput.pdf", e1.seed.nunique())
 
 # ============ exp2: fork rate vs network latency, one line per difficulty ============
 e2 = load("exp2")
@@ -89,7 +89,7 @@ ax.set_xlabel("Network size :space_size (higher = more latency)")
 ax.set_ylabel("Fork rate (% of mined blocks abandoned)")
 ax.set_title("Exp. 2: fork rate", loc="left")
 ax.legend(title="difficulty")
-save(fig, "exp2_fork_rate.png", e2.seed.nunique())
+save(fig, "exp2_fork_rate.pdf", e2.seed.nunique())
 
 # ============ exp3: gossip coverage and time vs loss, one line per fanout ============
 e3 = load("exp3")
@@ -105,7 +105,7 @@ axes[0].set_ylabel("Nodes that received the tx (%)")
 axes[1].set_ylabel("Time to reach them (s)")
 axes[0].legend(title="fanout")
 fig.suptitle("Exp. 3: gossip dissemination", x=0.01, ha="left")
-save(fig, "exp3_gossip.png", e3.seed.nunique())
+save(fig, "exp3_gossip.pdf", e3.seed.nunique())
 
 # ============ exp4: crashes and message loss ============
 e4 = load("exp4")
@@ -124,4 +124,4 @@ for ax, (_, ylabel) in zip(axes, panels):
 handles, labels = axes[0].get_legend_handles_labels()
 fig.legend(handles, labels, ncol=3, loc="lower center", bbox_to_anchor=(0.5, -0.06))
 fig.suptitle("Exp. 4: crashed nodes and message loss", x=0.01, ha="left")
-save(fig, "exp4_crashes_loss.png", e4.seed.nunique())
+save(fig, "exp4_crashes_loss.pdf", e4.seed.nunique())
