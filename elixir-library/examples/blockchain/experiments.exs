@@ -9,8 +9,15 @@ defmodule ByzExperiments do
   }
 
   # {seeds, variantes}
-  # exp5 : 0, 1 ou 2 attaquants (le cas [] sert de témoin)
-  def experiment("exp5"), do: {1..3, for(b <- [[], [3], [2, 4]], do: %{byzantine: b})}
+  # exp5 : nombre de nœuds × nombre d'attaquants × fréquence des attaques ([] = témoin)
+  #   N = 5  : 0, 1, 2 attaquants        N = 10 : 0, 1, 2, 4 attaquants
+  #   une attaque toutes les 500 ms (2/s) ou toutes les 100 ms (10/s) par attaquant
+  def experiment("exp5"),
+    do:
+      {1..3,
+       for({n, bs} <- [{5, [[], [3], [2, 4]]}, {10, [[], [3], [2, 4], [2, 4, 6, 8]]}],
+           b <- bs, t <- [500, 100],
+           do: %{nodes: n, byzantine: b, time_attack: t})}
 
   # exp6 : puissance de l'attaquant (délai par essai, plus petit = plus fort) × confirmations k
   def experiment("exp6"),
@@ -35,7 +42,7 @@ defmodule ByzExperiments do
 
       File.write!("logs/#{name}/seed#{seed}_#{tag(v)}.log", log)
       ev = events(log)
-      row = [seed: seed] ++ params(p) ++ common(p, ev, results) ++ specific(name, p, ev)
+      row = [seed: seed] ++ params(p) ++ common(p, ev, results) ++ specific(name, p, ev, results)
 
       unless File.exists?(csv), do: File.write!(csv, Enum.map_join(row, ",", &elem(&1, 0)) <> "\n")
       File.write!(csv, Enum.map_join(row, ",", &elem(&1, 1)) <> "\n", [:append])
@@ -46,9 +53,7 @@ defmodule ByzExperiments do
   # ===== Métriques communes : les nœuds honnêtes restent-ils corrects ? =====
   defp common(p, ev, results) do
     byz = p.byzantine
-    # état final des nœuds honnêtes uniquement
-    finals = for {_, r} <- results, is_map(r), node_id(r.node) not in byz, do: r
-    ref = Enum.max_by(finals, &{&1.height, &1.tip})
+    {finals, ref} = reference(p, results)
     main = MapSet.new(ref.main_block_hashes, &Blockchain.Logging.full/1)
 
     # blocs minés par les honnêtes ; ceux hors de la chaîne finale = forks abandonnés
@@ -68,7 +73,7 @@ defmodule ByzExperiments do
   end
 
   # ===== exp5 : combien d'objets invalides les honnêtes rejettent, et pourquoi =====
-  defp specific("exp5", p, ev) do
+  defp specific("exp5", p, ev, results) do
     # attaques envoyées par les nœuds byzantins, par type
     attack_freq =
       for({_, n, m} <- ev, n in p.byzantine, t = attack_type(m), do: t) |> Enum.frequencies()
@@ -85,6 +90,17 @@ defmodule ByzExperiments do
     rej_sig = Map.get(f, "invalid_signature", 0)
     rej_pow = Map.get(f, "invalid_pow", 0)
 
+    # double dépenses : combien des deux versions sont dans la chaîne finale ? (0, 1 ou 2)
+    {_, ref} = reference(p, results)
+    chain = Enum.map(ref.confirmed_tx_hashes, &Blockchain.Logging.full/1)
+    in_chain = fn short -> Enum.any?(chain, &String.starts_with?(&1, short)) end
+
+    ds =
+      for({_, n, m} <- ev, n in p.byzantine,
+          [_, a, b] <- [Regex.run(~r/^byzantine: sent double spend (\w+) \/ (\w+)/, m)],
+          do: Enum.count([a, b], in_chain))
+      |> Enum.frequencies()
+
     [
       atk_total: attack_freq |> Map.values() |> Enum.sum(),
       atk_forged: forged,
@@ -94,12 +110,16 @@ defmodule ByzExperiments do
       rej_pow: rej_pow,
       # 100 % = chaque honnête a rejeté chaque attaque de ce type
       rej_sig_pct: pct(rej_sig, forged * honest),
-      rej_pow_pct: pct(rej_pow, invalid * honest)
+      rej_pow_pct: pct(rej_pow, invalid * honest),
+      # sort des doubles dépenses : aucune version / exactement une / les deux dans la chaîne
+      ds_none: Map.get(ds, 0, 0),
+      ds_one: Map.get(ds, 1, 0),
+      ds_both: Map.get(ds, 2, 0)
     ]
   end
 
   # ===== exp6 : l'attaque réussit-elle, en combien de temps, avec quelle part de minage =====
-  defp specific("exp6", p, ev) do
+  defp specific("exp6", p, ev, _results) do
     byz = p.byzantine
     find = fn prefix -> Enum.find(ev, fn {_, n, m} -> n in byz and String.starts_with?(m, prefix) end) end
     fork = find.("attack: fork")
@@ -146,6 +166,12 @@ defmodule ByzExperiments do
   end
 
   # ===== Outils =====
+  # états finaux des nœuds honnêtes, et celui qui a la plus longue chaîne (la référence)
+  defp reference(p, results) do
+    finals = for {_, r} <- results, is_map(r), node_id(r.node) not in p.byzantine, do: r
+    {finals, Enum.max_by(finals, &{&1.height, &1.tip})}
+  end
+
   # capture la sortie de tous les nœuds (ils héritent du group leader)
   defp capture(fun) do
     {:ok, io} = StringIO.open("")
@@ -165,7 +191,8 @@ defmodule ByzExperiments do
 
   # byzantine écrit comme une liste entre guillemets : "[]", "[3]", "[2, 4]"
   defp params(p),
-    do: [byzantine: "\"#{inspect(p.byzantine)}\"", attack_mode: p.attack_mode, hash_delay: p.hash_delay,
+    do: [nodes: p.nodes, byzantine: "\"#{inspect(p.byzantine)}\"", time_attack: p.time_attack,
+         attack_mode: p.attack_mode, hash_delay: p.hash_delay,
          attacker_delay: p.attacker_delay, attack_depth: p.attack_depth]
 
   defp tag(v), do: Enum.map_join(v, "_", fn {k, x} -> "#{k}#{fmt(x)}" end)
