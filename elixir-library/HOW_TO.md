@@ -47,16 +47,16 @@ The following table gives targeted tests and the properties to check. All paths 
 | --- | --- | --- |
 | Network bootstrap and faults (`master.ex`, `driver.ex`, course library) | `mix test test/elixir_library/` | Peer startup, message delivery, loss and crash emulation work as specified. |
 | Client (`client.ex`) | `mix test test/blockchain/client_test.exs` | Signed submissions, increasing nonces and clean process termination. |
-| Transactions (`transaction.ex`) | `mix test test/blockchain/transaction_test.exs` | Valid signatures are accepted; malformed or forged transactions are rejected. |
+| Transactions (`transaction.ex`) | `mix test test/blockchain/transaction_test.exs` | Valid signatures are accepted, malformed or forged transactions are rejected. |
 | World state (`world_state.ex`) | `mix test test/blockchain/world_state_test.exs` | Correct balance and nonce updates, replay and overspending rejection, token conservation for self-transfers. |
 | Mempool (`mempool.ex`) | `mix test test/blockchain/mempool_test.exs` | Duplicate and invalid transaction rejection, block capacity, sequential selection and fork reconciliation. |
 | Blocks and PoW (`block.ex`) | `mix test test/blockchain/block_test.exs` | Genesis, block hashing, format, difficulty target and PoW checks. |
-| Chain (`blockchain.ex`) | `mix test test/blockchain/blockchain_test.exs` | Parent, height and PoW validation; invalid transaction rejection; same-height forks retain the first tip and longer branches replace it. |
+| Chain (`blockchain.ex`) | `mix test test/blockchain/blockchain_test.exs` | Parent, height and PoW validation, invalid transaction rejection, same-height forks retain the first tip and longer branches replace it. |
 | Gossip (`gossip.ex`) | `mix test test/blockchain/gossip_test.exs` | Fanout, HTL decrement, duplicate suppression and recovery of missing items through push-pull anti-entropy. |
 | Mining (`mining.ex`) | `mix test test/blockchain/mining_test.exs` | Valid mined blocks, nonce iteration, cancellation and miner termination when the Core stops. |
 | Core (`core.ex`) | `mix test test/blockchain/core_test.exs` | Local/remote transaction processing, rejection before forwarding, confirmed transaction removal, missing-parent handling and deferred transaction recovery after a fork. |
 
-In particular, the Core test `restore transactions that become valid after a fork` checks that an accepted transaction temporarily invalidated by a main-chain update is recovered when a competing branch makes it valid again. Together with the mempool and chain tests, it checks our no-transaction-loss mechanism for retained transactions. These tests are not a proof of delivery under arbitrary loss or crashes.
+In particular, the Core test `restore transactions that become valid after a fork` checks that an accepted transaction temporarily invalidated by a main-chain update is recovered when a competing branch makes it valid again. Together with the mempool and chain tests, it checks our no-transaction-loss mechanism for retained transactions. However, these tests are not a proof of delivery under arbitrary loss or crashes.
 
 ## 4. Mandatory experiments and plots
 
@@ -76,7 +76,7 @@ bash run_all.sh
 | EXP3 | Fanout and loss rate: transaction coverage, spread latency and duplicates. |
 | EXP4 | Crashes and message loss: protocol performance and fault tolerance. |
 
-The parameter grid and three seeds are defined in `examples/blockchain/experiments.exs`. CSV files are written to `results/expN.csv`; raw logs are written to `logs/expN/`. Each rerun replaces the corresponding CSV, so save existing results first. The current script includes larger node counts; if final-state collection times out, reduce the grid and document the change. Check `reported == nodes - crashed` for each retained run. Do not mix incomplete runs or duplicate reference configurations into the reported averages. Missing inclusion latency when no transaction is included is not zero latency.
+The parameter grid and three seeds are defined in `examples/blockchain/experiments.exs`. CSV files are written to `results/expN.csv`, raw logs are written to `logs/expN/`. Each rerun replaces the corresponding CSV, so save existing results first. The current script includes larger node counts, if final-state collection times out, reduce the grid and document the change. Check `reported == nodes - crashed` for each retained run. Do not mix incomplete runs or duplicate reference configurations into the reported averages. Missing inclusion latency when no transaction is included is not zero latency.
 
 To regenerate the mandatory plots:
 
@@ -93,6 +93,8 @@ The extensions are on separate branches (see the README). The following checkout
 
 ### Gossip tuning and evaluation (★)
 
+> [Gossip Branch](https://github.com/uclthomasblaimont/LINFO2345-ElixirProject/tree/feature/gossip-tuning)
+
 ```bash
 git switch --detach origin/feature/gossip-tuning
 cd elixir-library
@@ -102,9 +104,11 @@ bash run_exp.sh exp3
 bash run_exp.sh exp5
 ```
 
-The protocol is unchanged; `examples/blockchain/experiments.exs` passes `fanout`, `htl` and `ae_period` to `Blockchain.Master.start/3`. EXP3 varies fanout and loss. EXP5 varies HTL (1, 3, 5), anti-entropy period (100, 500, 1000 ms) and loss (0%, 30%). Check the CSV columns `survivor_reached_pct`, `spread_ms` and `duplicates_per_tx` to evaluate coverage, latency and redundancy. Coverage should be between 0 and 100%; the metrics describe observed transaction deliveries, not guaranteed delivery or total traffic.
+The protocol is unchanged, `examples/blockchain/experiments.exs` passes `fanout`, `htl` and `ae_period` to `Blockchain.Master.start/3`. EXP3 varies fanout and loss. EXP5 varies HTL (1, 3, 5), anti-entropy period (100, 500, 1000 ms) and loss (0%, 30%). Check the CSV columns `survivor_reached_pct`, `spread_ms` and `duplicates_per_tx` to evaluate coverage, latency and redundancy. Coverage should be between 0 and 100%, the metrics describe observed transaction deliveries, not guaranteed delivery or total traffic.
 
 ### FIFO transactions (★)
+
+> [FIFO Branch](https://github.com/uclthomasblaimont/LINFO2345-ElixirProject/tree/feature/gossip-tuning)
 
 ```bash
 git switch --detach origin/feature/FIFO
@@ -138,9 +142,11 @@ git switch --detach origin/feature/FIFO
 python3 elixir-library/results/plot_fifo.py "$DATA" --out "$DATA/fifo_figures"
 ```
 
-The figures are vector PDFs. The scripts use the matching campaign grids and validate their row counts; if using new experimental grids, adapt the expected counts accordingly.
+The figures are vector PDFs. The scripts use the matching campaign grids and validate their row counts, if using new experimental grids, adapt the expected counts accordingly.
 
 ### Byzantine node emulation (★★★)
+
+> [Byzantine Branch](https://github.com/uclthomasblaimont/LINFO2345-ElixirProject/tree/feature/byzantine)
 
 ```bash
 git switch --detach origin/feature/byzantine

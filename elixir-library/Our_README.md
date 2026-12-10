@@ -65,7 +65,7 @@ The main implementation files under `elixir-library/lib/blockchain/` are:
 
 ## Generative AI
 
-We used Claude and ChatGPT during the project. We designed the entire architecture ourselves and directly referred to the course materials for the pseudocode and theoretical concepts. However, we asked AI to explain some concepts and translate the pseudocode from certain lecture slides into Elixir. We also consulted websites to better understand Elixir syntax and language-specific features. We used AI to help write some complex tests, diagnose errors, fix bugs, and review our implementations to identify potential mistakes. For the report, we also used AI to generate figures based on our CSV data and create TikZ diagrams.
+We used Claude and ChatGPT during the project. We designed the entire architecture ourselves and directly referred to the course materials for the pseudocode and theoretical concepts. However, we asked AI to explain some concepts and translate the pseudocode from certain lecture slides into Elixir. We also consulted websites to better understand Elixir syntax and language-specific features. We used AI to help write some complex tests, diagnose errors, fix bugs, and review our implementations to identify potential mistakes. For the report, we also used AI to generate figures based on our CSV data (python plots) and create TikZ diagrams.
 
 
 ## Limitations
