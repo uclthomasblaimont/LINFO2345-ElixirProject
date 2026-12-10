@@ -1,72 +1,72 @@
-# LINFO2345 : Proof-of-Work blockchain in Elixir
+# LINFO2345 : Elixir Project
+
+Proof-of-Work blockchain implemented in Elixir for the Languages and Algorithms for Distributed Applications course (UCLouvain, 2026–2027).
 
 ## Group members
 
 - Thomas Blaimont (31062100)
 - Théo Cheffert (25882000)
 
-## Implemented features
+## Implementation and extensions
 
-The mandatory implementation uses the course network emulator and includes signed account-based transactions, a world state, a mempool, rumor mongering and push-pull anti-entropy, a block tree, Proof-of-Work mining in a separate process, longest-chain selection and mempool reconciliation after a fork. Deferred transactions are retained for revalidation after a main-chain update.
+The `main` branch contains the mandatory implementation: signed transactions, account-based world state, mempool, rumor mongering and anti-entropy, non-blocking mining, block validation, longest-chain selection and fork reconciliation. Network latency, message loss and crashes are handled using the provided course library.
 
-The following extensions are submitted for review as separate versions of the project:
+The extensions are implemented on separate Git branches to keep the mandatory version available as a reference.
 
-| Extension | Difficulty | Location |
+| Extension | Implementation | Branch |
 | --- | --- | --- |
-| Gossip tuning and evaluation | ★ | `extensions/gossip-tuning/` |
-| FIFO transactions | ★ | `extensions/FIFO/` |
-| Byzantine node emulation (basic and enhanced private-fork attack) | ★★★ | `extensions/byzantine/` |
+| Gossip tuning and evaluation (★) | Configurable fanout, HTL and anti-entropy period; experiments measuring transaction coverage, spread latency and duplicate receptions. | [feature/gossip-tuning](https://github.com/uclthomasblaimont/LINFO2345-ElixirProject/tree/feature/gossip-tuning) |
+| FIFO transactions (★) | Future nonces wait in the mempool; transactions can only be applied when their nonce is exactly the next one for their sender. | [feature/FIFO](https://github.com/uclthomasblaimont/LINFO2345-ElixirProject/tree/feature/FIFO) |
+| Byzantine node emulation (★★★, including enhanced variant) | Forged transactions, conflicting spends, invalid PoW blocks and a private-chain attack to study chain rewriting. | [feature/byzantine](https://github.com/uclthomasblaimont/LINFO2345-ElixirProject/tree/feature/byzantine) |
 
-The versions are independent Mix projects, not a single combined implementation. The FIFO and Gossip tuning versions use identical experimental configurations; FIFO modifies transaction admission/application rules. The Byzantine version is based on the non-FIFO protocol. No other elective extensions are submitted for grading.
+Repository: [LINFO2345-ElixirProject](https://github.com/uclthomasblaimont/LINFO2345-ElixirProject).
 
-## Generative AI disclosure
+The extensions are evaluated separately, not as one combined protocol. See `HOW_TO.md` for branch-specific commands and tests, and `report.pdf` for the evaluation.
 
-OpenAI ChatGPT was used as an assistant during development: to discuss architecture and algorithms, propose and review Elixir code and tests, diagnose errors, refine experimental metrics, prepare Python plotting scripts, and help draft, revise and format the report (including LaTeX/TikZ figures) and this documentation. The group implemented, adapted and ran the code and experiments locally. AI-generated suggestions were checked through code review, tests and experimental runs; they were not treated as proof of correctness. The `CLAUDE_*.md` files are part of the supplied course-library material and are not, by themselves, a record of the group's AI tool usage.
-
-## Deliverable structure
+## Project structure
 
 ```text
-README.md                     Group, extensions, AI disclosure and structure
-HOW_TO.md                     Setup, execution and feature verification guide
-report.pdf                    Final report (to be placed at the archive root)
-mandatory/                    Main implementation and mandatory experiments
-extensions/
-  gossip-tuning/              Non-FIFO version with EXP5 and tuning plots
-  FIFO/                       FIFO version with matching EXP1–EXP5 and plots
-  byzantine/                  Basic and enhanced attack implementation
-data/                        Archived FIFO and non-FIFO CSVs for comparison
-tools/check_results.py       CSV completeness/consistency checks
+LINFO2345-ElixirProject/
+├── README.md                         # Project description
+├── HOW_TO.md                         # Running and testing guide
+├── report.pdf                        # Project report
+├── ElixirNousApprendLaVie.png          # Repository illustration
+└── elixir-library/                    # Mix project
+    ├── mix.exs, mix.lock               # Project and dependencies
+    ├── lib/
+    │   ├── blockchain/                # Blockchain implementation
+    │   └── elixir_library/            # Provided course library
+    ├── test/
+    │   ├── blockchain/                # Blockchain unit and integration tests
+    │   └── elixir_library/            # Course library tests
+    ├── examples/
+    │   ├── blockchain/                # Simulation and experiment entry points
+    │   └── ring/                      # Provided library example
+    ├── run_exp.sh, run_all.sh          # Experiment scripts
+    ├── results/                      # CSV measurements, plotting script and figures
+    └── logs/                         # Raw logs produced by experiments
 ```
 
-Each version contains the following files and directories (some files are extension-specific):
+The library's original `README.md`, `DESIGN.md` and `CLAUDE_*.md` are retained in `elixir-library/`. The `Core.png` and `architecture.drawio.pdf` files illustrate the architecture. `results_backup/` contains older measurements, not the current campaign.
 
-| Path | Purpose |
+The main implementation files under `elixir-library/lib/blockchain/` are:
+
+| File | Role |
 | --- | --- |
-| `mix.exs`, `mix.lock`, `.formatter.exs` | Mix project, dependencies and formatter configuration |
-| `lib/blockchain/master.ex`, `driver.ex` | Experiment setup, peer configuration and final-state collection |
-| `lib/blockchain/client.ex` | Signed transaction workload and client lifecycle |
-| `lib/blockchain/core.ex` | Protocol event loop, transaction/block handling, mining coordination, mempool reconciliation |
-| `lib/blockchain/transaction.ex`, `world_state.ex` | Transaction representation, signatures, account state and state transitions |
-| `lib/blockchain/mempool.ex` | Pending transactions, selection and revalidation |
-| `lib/blockchain/block.ex`, `blockchain.ex` | Block format, hashing, PoW checks and block tree (`Blockchain.Chain`) |
-| `lib/blockchain/mining.ex` | Interruptible mining process |
-| `lib/blockchain/gossip.ex`, `logging.ex` | Rumor mongering, anti-entropy and event logging |
-| `lib/blockchain/byzantine.ex` | Attack generation and private-fork rules (Byzantine version only) |
-| `lib/elixir_library/`, `lib/elixir_library.ex` | Provided course network emulator, experiment controller, peer/fault handling and cryptography |
-| `examples/blockchain/run.exs` | Single configurable blockchain run |
-| `examples/blockchain/experiments.exs` | Parameter sweeps and CSV/log generation |
-| `run_exp.sh`, `run_all.sh` | Experiment launch scripts |
-| `test/blockchain/` | Blockchain unit and component/integration tests |
-| `test/elixir_library/`, `test/elixir_library_test.exs` | Supplied course-library tests |
-| `test/test_helper.exs` | ExUnit configuration; timing tests excluded by default |
-| `results/` | Recorded CSV measurements, plotting code and generated figures |
-| `examples/ring/`, `README.md`, `DESIGN.md`, `CLAUDE_*.md` | Supplied course-library examples and documentation |
-| `SOURCE_COMMIT.txt` | Original Git reference and full commit hash |
+| `master.ex`, `driver.ex` | Experiment setup, peer initialization, shutdown and final results |
+| `client.ex` | Signed transaction workload and local nonce counter |
+| `core.ex` | Protocol event loop, gossip, mining and mempool coordination |
+| `transaction.ex`, `world_state.ex` | Transaction format, signatures and account state transitions |
+| `mempool.ex` | Pending transactions, block selection and revalidation |
+| `block.ex`, `blockchain.ex` | Block format, PoW, block tree and fork selection (`Blockchain.Chain`) |
+| `mining.ex` | Independent, interruptible mining process |
+| `gossip.ex` | Rumor mongering and push-pull anti-entropy |
+| `logging.ex` | Timestamped protocol events and hash formatting |
 
-`data/resultsExperiments.zip` contains the original two matched experimental datasets (207 simulations per version). The copies in the corresponding extension directories are also included. Generated build files, dependency caches, stale logs and old backup CSVs are not needed to run the project and are omitted. New logs are generated under `logs/` by the experiment scripts.
+## Generative AI
 
-## Experimental limitations
+We used ChatGPT (OpenAI) as a development assistant to discuss implementation choices, generate and review code and tests, diagnose errors, improve experiment scripts, analyse CSV results, and assist with figures and English documentation/report writing. We used its suggestions alongside the course material and reviewed and tested the implementation ourselves.
 
-The experiments use a single BEAM VM per run and wall-clock scheduling; a fixed seed does not guarantee identical execution. With many peers, final-state collection may time out even without a simulated crash. The archived mandatory EXP1 data contain three incomplete 50-node runs and a repeated baseline configuration. They should not be treated as complete observations or independent replicates. The matched Gossip/FIFO datasets use smaller networks (3–10 nodes in the scalability sweep) and have complete final-state reporting. Gossip measures transaction dissemination rather than total bandwidth or block dissemination. FIFO performance measurements do not directly measure the time spent waiting for missing nonces.
+## Limitations
 
-The source snapshots preserve the protocol code of the listed commits. The Byzantine Bash wrappers have been adjusted to run the two actual Byzantine experiments (EXP5 and EXP6). See [HOW_TO.md](HOW_TO.md) for all commands.
+Large simulations may overload the local execution environment and cause final-state collection timeouts. Runs with missing final states from surviving nodes should not be treated as complete measurements. The gossip evaluation measures transaction deliveries rather than total network traffic. The enhanced Byzantine experiment records private-fork publication as success; this does not alone establish adoption by every honest node.
