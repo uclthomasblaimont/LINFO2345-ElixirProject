@@ -1,5 +1,6 @@
 defmodule Blockchain.Core do
   # Main blockchain protocol process. coordinates the mempool, block tree and gossip
+  #
 
   alias Blockchain.Transaction
   alias Blockchain.Mempool
@@ -51,21 +52,24 @@ defmodule Blockchain.Core do
 
       # ---- GOSSIP ---- #
 
-      # Transaction received through Gossip
-      # Transaction received through Gossip
+      # Transaction received through Gossip from a Core_j
+      # call the check_format of the Transaction module
       {:gossip_item, sender, %Transaction{} = tx, htl}
+      # check if the hop to live is an int AND if the core should send the rumor or not
       when is_integer(htl) and htl >= 0 ->
         # Log the received transaction if it is valid
         if Transaction.check_format(tx) == :ok do
           hash = Transaction.hash(tx)
           Logging.event_message("delivered tx #{Logging.full(hash)} from #{state.names[sender]}")
         end
-
+        #call the handle_transaction
         state = handle_transaction(state, tx, {:remote, sender, htl})
         loop(state)
 
       # Block received through Gossip
+      # call the check_format of the Block module
       {:gossip_item, sender, %Block{} = block, htl}
+      # check if the hop to live is an int AND if the core should send the rumor or not
       when is_integer(htl) and htl >= 0 ->
         state = handle_block(state, block, {:remote, sender, htl})
         loop(state)
@@ -158,7 +162,7 @@ defmodule Blockchain.Core do
             |> Enum.flat_map(fn block -> block.txs end)
             |> Enum.map(&Transaction.hash/1)
         }
-
+        #send to the driver the final result
         send(caller, {:final, result})
         loop(state)
 
@@ -209,8 +213,10 @@ defmodule Blockchain.Core do
   # ===== BLOCKS ===== #
   # Validate, store and disseminate a block.
   defp handle_block(state, block, origin) do
+    #get the last state to manage a new block.
     old_tip = Blockchain.Chain.last(state.tree)
 
+    # in the add_block function, there is a check_format function.
     case BlockTree.add_block(state.tree, block) do
       {:ok, tree, result} ->
         hash = Block.block_hash(block)
@@ -226,16 +232,17 @@ defmodule Blockchain.Core do
                 "(hash #{Logging.full(hash)}, #{length(block.txs)} txs: #{txs})"
             )
 
+          # extend the actual chain
           {_, {:new_bB, _, _}} when block.parent == old_tip ->
             Logging.event_message(
               "received block #{block.height} from #{from.(origin)} , new tip "
             )
-
+          # there is another longest chain , so we switch. We do a rolled_back to the common parent to perform the switch
           {_, {:new_bB, rolled_back, _}} ->
             Logging.event_message(
               "received block #{block.height} from #{from.(origin)} , switch to new tip (#{length(rolled_back)} txs rolled back)"
             )
-
+          # just add a new block into the chain (this chain is not the longest one)
           {_, :side_branch} ->
             Logging.event_message(
               "Received block #{block.height} from #{from.(origin)}, side branch"
@@ -243,10 +250,11 @@ defmodule Blockchain.Core do
         end
 
         {gossip, messages} =
+        # !!! send the message with htl=initial_value
           case origin do
             :local ->
               Gossip.broadcast(state.gossip, hash, block)
-
+        # if the htl >=  0 otherwise we keep the message
             {:remote, sender, htl} ->
               Gossip.accept(state.gossip, hash, block, sender, htl)
           end
