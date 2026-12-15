@@ -33,12 +33,12 @@ defmodule Blockchain.Chain do
     bb
   end
 
-  # cherche la valeur associé au bloc bb
+  # cherche le dernier block donc le bb
   def last_block(%__MODULE__{chain: chain, bb: bb}) do
     Map.fetch!(chain, bb)
   end
 
-  # cherche le world state du dernier bloc
+  # cherche le dernier état du block
   def last_state(%__MODULE__{states: states, bb: bb}) do
     Map.fetch!(states, bb)
   end
@@ -75,11 +75,13 @@ defmodule Blockchain.Chain do
   # changer la difficulté , vérifier la fonction pow_ok pour voir si  c est ok car il n'y a pas de difficulté en place
 
   def valid(%__MODULE__{} = tree, %Block{} = block) do
-    with :ok <- Block.check_format(block, tree.max_size),
+    with :ok <- Block.check_format(block, tree.max_size), # vérification du format des transactions si c est pas bon on ne continue pas
          :ok <- has_parent?(tree, block),
          :ok <- check_height(tree, block),
          :ok <- check_pow?(tree, block) do
       WorldState.apply_txs(Map.fetch!(tree.states, block.parent), block.txs)
+      # pas de else car l'erreur sera remonter normalement
+
     end
   end
 
@@ -90,11 +92,11 @@ defmodule Blockchain.Chain do
   #   bB := B
 
   def adopt(%__MODULE__{} = tree, hash) do
-    ancestor = ancestor(tree, tree.bb, hash)
-    rolled_back = tree |> blocks_until(tree.bb, ancestor) |> Enum.flat_map(fn b -> b.txs end)
+    ancestor = ancestor(tree, tree.bb, hash) # on va chercher l'ancêtre commun
+    rolled_back = tree |> blocks_until(tree.bb, ancestor) |> Enum.flat_map(fn b -> b.txs end) # on récupère les transactions annulés à cause du changement de branche
 
     applied =
-      tree |> blocks_until(hash, ancestor) |> Enum.reverse() |> Enum.flat_map(fn b -> b.txs end)
+      tree |> blocks_until(hash, ancestor) |> Enum.reverse() |> Enum.flat_map(fn b -> b.txs end) # on récupère les transactions appliqués dans la nouvelles branches
 
     {rolled_back, applied, %{tree | bb: hash}}
   end
@@ -153,6 +155,7 @@ defmodule Blockchain.Chain do
   # Blocs de `h` jusqu'à `a` (a exclu), tip en premier : le « while X ≠ A » des slides.
   defp blocks_until(_c, a, a), do: []
 
+  # voyage à travers les blocs pour trouver le bloc parent commun
   defp blocks_until(c, h, a) do
     b = Map.fetch!(c.chain, h)
     [b | blocks_until(c, b.parent, a)]
