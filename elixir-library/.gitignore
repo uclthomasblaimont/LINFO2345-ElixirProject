@@ -24,3 +24,5 @@ elixir_library-*.tar
 
 # Ignore logs from experiments
 /logs/*
+
+.venv/*
