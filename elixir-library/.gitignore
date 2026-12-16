@@ -23,3 +23,5 @@ erl_crash.dump
 elixir_library-*.tar
 
 logs/*
+
+.venv/*
